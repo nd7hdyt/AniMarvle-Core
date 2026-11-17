@@ -67,12 +67,26 @@ class FilterCatalogBottomSheet : BottomSheetDialogFragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        if (!isAdultMode()) {
+            val adultGenres = setOf("Adult (18+)", "Adult", "Hentai", "Ecchi")
+            draftFilters = draftFilters.copy(
+                adultContent = "Any",
+                genres = draftFilters.genres.filterNot { adultGenres.contains(it) }.toSet(),
+            )
+        }
         setupTabs()
         setupRowClicks()
         setupGenres()
         setupActions()
         renderDraftValues()
         updateHeaderSummary()
+    }
+
+    private fun isAdultMode(): Boolean {
+        return context?.getSharedPreferences(
+            com.animarvle.app.ui.profile.PlayerSettingsFragment.PREFS_NAME,
+            android.content.Context.MODE_PRIVATE,
+        )?.getBoolean(com.animarvle.app.ui.profile.PlayerSettingsFragment.KEY_ADULT_MODE, false) ?: false
     }
 
     private fun setupTabs() {
@@ -244,18 +258,26 @@ class FilterCatalogBottomSheet : BottomSheetDialogFragment() {
         }
 
         // Adult Content (18+)
-        binding.rowAdultContent.setOnClickListener { anchor ->
-            showOptionPopup(anchor, SearchFilterData.ADULT_OPTIONS.map { PopupItem(it) }, draftFilters.adultContent) { sel ->
-                draftFilters = draftFilters.copy(adultContent = sel)
-                binding.valAdultContent.text = "$sel ›"
-                updateHeaderSummary()
+        if (!isAdultMode()) {
+            binding.rowAdultContent.visibility = View.GONE
+        } else {
+            binding.rowAdultContent.visibility = View.VISIBLE
+            binding.rowAdultContent.setOnClickListener { anchor ->
+                showOptionPopup(anchor, SearchFilterData.ADULT_OPTIONS.map { PopupItem(it) }, draftFilters.adultContent) { sel ->
+                    draftFilters = draftFilters.copy(adultContent = sel)
+                    binding.valAdultContent.text = "$sel ›"
+                    updateHeaderSummary()
+                }
             }
         }
     }
 
     private fun setupGenres() {
+        val adultGenres = setOf("Adult (18+)", "Adult", "Hentai", "Ecchi")
+        val isAdult = isAdultMode()
         val allGenres = (SearchFilterData.MOVIE_GENRES.keys + SearchFilterData.ANIME_GENRES)
             .distinct()
+            .filter { isAdult || !adultGenres.contains(it) }
             .sorted()
 
         binding.chipGroupGenres.removeAllViews()
@@ -278,6 +300,13 @@ class FilterCatalogBottomSheet : BottomSheetDialogFragment() {
     private fun setupActions() {
         binding.btnClearFilters.setOnClickListener {
             draftFilters = SearchFilterOptions()
+            if (!isAdultMode()) {
+                val adultGenres = setOf("Adult (18+)", "Adult", "Hentai", "Ecchi")
+                draftFilters = draftFilters.copy(
+                    adultContent = "Any",
+                    genres = draftFilters.genres.filterNot { adultGenres.contains(it) }.toSet(),
+                )
+            }
             renderDraftValues()
             // uncheck all chips
             for (i in 0 until binding.chipGroupGenres.childCount) {

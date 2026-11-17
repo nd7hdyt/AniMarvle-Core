@@ -63,7 +63,7 @@ class AniListApi(
 
     suspend fun search(query: String, page: Int = 1, perPage: Int = 50, includeAdult: Boolean = false): List<Media> =
         post(
-            searchQuery(includeAdult || isAdultProvider()),
+            searchQuery(includeAdult && isAdultProvider()),
             buildMap {
                 put("page", page.toString())
                 put("perPage", perPage.toString())
@@ -83,8 +83,9 @@ class AniListApi(
         isAdultOnly: Boolean = false,
     ): List<Media> {
         val adultFilterStr = when {
+            !isAdultProvider() -> ", isAdult: false"
             isAdultOnly -> ", isAdult: true"
-            includeAdult || isAdultProvider() -> ""
+            includeAdult -> ""
             else -> ", isAdult: false"
         }
         val genreFilterStr = if (!genre.isNullOrBlank()) ", genre: \"$genre\"" else ""

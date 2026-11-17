@@ -1,5 +1,6 @@
 package com.animarvle.app.data
 
+import com.animarvle.app.AnimarvleApp
 import com.animarvle.app.data.anilist.AniListApi
 import com.animarvle.app.data.anilist.AniListMapper
 import com.animarvle.app.data.anilist.Media
@@ -34,6 +35,7 @@ class MetadataRepository(
     val tmdb: TmdbApi = TmdbApi(),
     val mal: MyAnimeListApi = MyAnimeListApi(),
     val simkl: SimklApi = SimklApi(),
+    val isAdultProvider: () -> Boolean = { false },
 ) {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
@@ -45,6 +47,8 @@ class MetadataRepository(
     fun cacheCustomMedia(media: MediaUi) {
         customMediaCache[media.id] = media
     }
+
+    fun isAdultMedia(m: MediaUi): Boolean = Companion.isAdultMedia(m)
 
     suspend fun trending(): List<MediaUi> = runCatching {
         val res = api.trending().map(AniListMapper::toMediaUi)
@@ -275,7 +279,7 @@ class MetadataRepository(
             coroutineScope {
                 (startPage until (startPage + pages)).map { p ->
                     async {
-                        tmdb.searchMulti(query, page = p)
+                        tmdb.searchMulti(query, page = p, includeAdult = isAdultProvider())
                             .filter { it.mediaType != "person" && (!it.posterPath.isNullOrBlank() || !it.backdropPath.isNullOrBlank()) }
                     }
                 }.awaitAll().flatten().distinctBy { "${it.id}:${it.mediaType}" }
@@ -294,11 +298,13 @@ class MetadataRepository(
                     .thenByDescending { (it.voteCount ?: 0) > 0 }
                     .thenByDescending { it.popularity ?: 0.0 }
             )
-            return sorted.map(TmdbMapper::toMediaUi)
+            val mapped = sorted.map(TmdbMapper::toMediaUi)
+            return if (!isAdultProvider()) mapped.filterNot(::isAdultMedia) else mapped
         }
 
         // Fallback to Simkl search
-        return runCatching { simkl.searchMulti(query) }.getOrDefault(emptyList())
+        val simklResults = runCatching { simkl.searchMulti(query) }.getOrDefault(emptyList())
+        return if (!isAdultProvider()) simklResults.filterNot(::isAdultMedia) else simklResults
     }
 
     suspend fun tmdbSchedule(dateIso: String): Pair<Int, List<ScheduleItem>> = runCatching {
@@ -317,22 +323,29 @@ class MetadataRepository(
                 .map(AniListMapper::toMediaUi)
         }.getOrDefault(emptyList())
 
-        if (anilistResults.isNotEmpty()) return anilistResults
+        if (anilistResults.isNotEmpty()) {
+            return if (!isAdultProvider()) anilistResults.filterNot(::isAdultMedia) else anilistResults
+        }
 
-        val anilistAdultResults = runCatching {
-            api.search(query, page = page, includeAdult = true)
-                .filter { it.coverImage?.extraLarge != null || it.coverImage?.large != null || it.bannerImage != null }
-                .map(AniListMapper::toMediaUi)
-        }.getOrDefault(emptyList())
+        if (isAdultProvider()) {
+            val anilistAdultResults = runCatching {
+                api.search(query, page = page, includeAdult = true)
+                    .filter { it.coverImage?.extraLarge != null || it.coverImage?.large != null || it.bannerImage != null }
+                    .map(AniListMapper::toMediaUi)
+            }.getOrDefault(emptyList())
 
-        if (anilistAdultResults.isNotEmpty()) return anilistAdultResults
+            if (anilistAdultResults.isNotEmpty()) return anilistAdultResults
+        }
 
         if (page > 1) return emptyList()
 
         val malResults = runCatching { mal.search(query) }.getOrDefault(emptyList())
-        if (malResults.isNotEmpty()) return malResults
+        if (malResults.isNotEmpty()) {
+            return if (!isAdultProvider()) malResults.filterNot(::isAdultMedia) else malResults
+        }
 
-        return runCatching { simkl.searchAnime(query) }.getOrDefault(emptyList())
+        val simklResults = runCatching { simkl.searchAnime(query) }.getOrDefault(emptyList())
+        return if (!isAdultProvider()) simklResults.filterNot(::isAdultMedia) else simklResults
     }
 
     suspend fun details(id: Long, preferTmdb: Boolean = false, mediaType: String? = null): MediaUi? {
@@ -435,7 +448,7 @@ class MetadataRepository(
     /** "More like this" (PROMPT §7.6). AniList or TMDB recommendations, rated best-first. */
     suspend fun recommendations(id: Long, preferTmdb: Boolean = false, mediaType: String? = null): List<MediaUi> {
         // 1. Custom / Asian cinema recommendations
-        if (id >= 800000000L || customMediaCache.containsKey(id)) {
+        if ((id >= 800000000L || customMediaCache.containsKey(id)) && isAdultProvider()) {
             val cached = customMediaCache[id]
             val title = cached?.title.orEmpty()
             val recs = mutableListOf<MediaUi>()
@@ -468,21 +481,22 @@ class MetadataRepository(
         if (preferTmdb) {
             if (isTv) {
                 val tmdbTv = runCatching { tmdb.tvRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
-                if (tmdbTv.isNotEmpty()) return tmdbTv
+                if (tmdbTv.isNotEmpty()) return if (!isAdultProvider()) tmdbTv.filterNot(::isAdultMedia) else tmdbTv
                 val tmdbMovie = runCatching { tmdb.movieRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
-                if (tmdbMovie.isNotEmpty()) return tmdbMovie
+                if (tmdbMovie.isNotEmpty()) return if (!isAdultProvider()) tmdbMovie.filterNot(::isAdultMedia) else tmdbMovie
             } else {
                 val tmdbMovie = runCatching { tmdb.movieRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
-                if (tmdbMovie.isNotEmpty()) return tmdbMovie
+                if (tmdbMovie.isNotEmpty()) return if (!isAdultProvider()) tmdbMovie.filterNot(::isAdultMedia) else tmdbMovie
                 val tmdbTv = runCatching { tmdb.tvRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
-                if (tmdbTv.isNotEmpty()) return tmdbTv
+                if (tmdbTv.isNotEmpty()) return if (!isAdultProvider()) tmdbTv.filterNot(::isAdultMedia) else tmdbTv
             }
             // Fallback to Simkl popular items as recommendations
             val simklRecs = if (isTv) runCatching { simkl.popularTv(10) }.getOrDefault(emptyList()) else runCatching { simkl.popularMovies(10) }.getOrDefault(emptyList())
-            return simklRecs
+            return if (!isAdultProvider()) simklRecs.filterNot(::isAdultMedia) else simklRecs
         }
 
-        return runCatching { api.recommendations(id).map(AniListMapper::toMediaUi) }.getOrDefault(emptyList())
+        val aniRecs = runCatching { api.recommendations(id).map(AniListMapper::toMediaUi) }.getOrDefault(emptyList())
+        return if (!isAdultProvider()) aniRecs.filterNot(::isAdultMedia) else aniRecs
     }
 
     /** Episodes airing between local midnight today and the end of the given day offset. */
@@ -849,20 +863,33 @@ class MetadataRepository(
             "overflow", "euphoria", "mankitsu", "resort boin", "boku no pico",
             "eroge", "fella pure", "fela pure", "mitarashi", "kaihatsu zanmai",
             "araiya", "adam's sweet agony", "kimi omou koi", "what she fell on",
-            "bikini warriors", "seven mortal sins", "tsunpure", "fault", "rance",
+            "bikini warriors", "seven mortal sins", "tsunpure", "fault!!", "rance",
             "disciplina", "night shift nurses", "discipline", "bible black",
             "itadaki", "seieki", "itadaki seieki", "vampire vixen",
             "kuroinu", "shoujo ramune", "ane wa yanmama",
             "dropout", "kyonyuu", "tamashii insert", "dokidoki little",
             "onichichi", "succubus stayed", "shoujo kyouiku", "harem camp",
             "hentai", "bitch ni", "shiboraretai", "jacked off", "school slut",
-            "shoujo", "ecchi", "erotic", "creampie", "milf", "bitch"
+            "ecchi", "erotic", "creampie", "milf", "bitch"
         )
 
         fun isAdultTitle(title: String?): Boolean {
             if (title.isNullOrBlank()) return false
             val lower = title.trim().lowercase(Locale.ROOT)
             return KNOWN_ADULT_KEYWORDS.any { lower.contains(it) }
+        }
+
+        fun isAdultMedia(m: MediaUi): Boolean {
+            return m.id >= 800000000L ||
+                isAdultTitle(m.title) ||
+                AnimarvleApp.isAsianAdultTitle(m.title) ||
+                m.genres.any { g ->
+                    g.contains("adult", ignoreCase = true) ||
+                    g.contains("erotic", ignoreCase = true) ||
+                    g.contains("hentai", ignoreCase = true) ||
+                    g.contains("korean 18+", ignoreCase = true) ||
+                    g.contains("jav", ignoreCase = true)
+                }
         }
 
         fun normalizeTitle(title: String?): String {
@@ -937,6 +964,7 @@ class MetadataRepository(
     }.getOrDefault(emptyList())
 
     suspend fun tmdbAdultRealMovies(pages: Int = 3, startPage: Int = 1): List<MediaUi> = runCatching {
+        if (!isAdultProvider()) return@runCatching emptyList()
         tmdbDiscoverFiltered(
             type = "movie",
             pages = pages,
@@ -962,6 +990,7 @@ class MetadataRepository(
         startPage: Int = 1,
     ): List<MediaUi> = runCatching {
         val isHentai = genre.equals("Hentai", ignoreCase = true) || tag.equals("Hentai", ignoreCase = true)
+        if (isHentai && !isAdultProvider()) return@runCatching emptyList()
         coroutineScope {
             (startPage until (startPage + pages)).map { p ->
                 async {
@@ -1182,6 +1211,7 @@ class MetadataRepository(
     }
 
     suspend fun searchAsianCinema(query: String = "", pages: Int = 3, startPage: Int = 1): List<MediaUi> = withContext(Dispatchers.IO) {
+        if (!isAdultProvider()) return@withContext emptyList()
         val q = query.trim()
         val results = mutableListOf<MediaUi>()
         val seen = mutableSetOf<String>()

@@ -264,15 +264,17 @@ class AppContainer(
             com.animarvle.app.ui.profile.PlayerSettingsFragment.PREFS_NAME,
             android.content.Context.MODE_PRIVATE,
         )
+        val isAdultCheck = {
+            prefs.getBoolean(
+                com.animarvle.app.ui.profile.PlayerSettingsFragment.KEY_ADULT_MODE,
+                false,
+            )
+        }
         MetadataRepository(
             api = com.animarvle.app.data.anilist.AniListApi(
-                isAdultProvider = {
-                    prefs.getBoolean(
-                        com.animarvle.app.ui.profile.PlayerSettingsFragment.KEY_ADULT_MODE,
-                        false,
-                    )
-                }
-            )
+                isAdultProvider = isAdultCheck
+            ),
+            isAdultProvider = isAdultCheck,
         )
     }
     val sourceBindings: com.animarvle.app.data.binding.AnimeSourceBindingRepository by lazy {

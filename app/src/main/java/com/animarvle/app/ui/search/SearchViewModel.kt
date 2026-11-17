@@ -58,6 +58,7 @@ class SearchViewModel(
     private val repo: MetadataRepository,
     private val recentRepo: RecentSearchRepository? = null,
     private val mediaTypeManager: MediaTypeManager? = null,
+    private val isAdultProvider: () -> Boolean = { repo.isAdultProvider() },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SearchState())
@@ -211,14 +212,15 @@ class SearchViewModel(
         filters: SearchFilterOptions,
         isMovieTv: Boolean,
     ): List<MediaUi> {
-        val isAdult18Plus = filters.adultContent.equals("Adult (18+)", ignoreCase = true) ||
-            filters.genres.any { it.equals("Adult (18+)", ignoreCase = true) }
-        val isAdultWestern = filters.adultContent.equals("Adult", ignoreCase = true) ||
-            filters.genres.any { it.equals("Adult", ignoreCase = true) }
-        val isHentai = filters.adultContent.equals("Hentai", ignoreCase = true) ||
-            filters.genres.any { it.equals("Hentai", ignoreCase = true) }
-        val isEcchi = filters.adultContent.equals("Ecchi", ignoreCase = true) ||
-            filters.genres.any { it.equals("Ecchi", ignoreCase = true) }
+        val isAdultMode = isAdultProvider()
+        val isAdult18Plus = isAdultMode && (filters.adultContent.equals("Adult (18+)", ignoreCase = true) ||
+            filters.genres.any { it.equals("Adult (18+)", ignoreCase = true) })
+        val isAdultWestern = isAdultMode && (filters.adultContent.equals("Adult", ignoreCase = true) ||
+            filters.genres.any { it.equals("Adult", ignoreCase = true) })
+        val isHentai = isAdultMode && (filters.adultContent.equals("Hentai", ignoreCase = true) ||
+            filters.genres.any { it.equals("Hentai", ignoreCase = true) })
+        val isEcchi = isAdultMode && (filters.adultContent.equals("Ecchi", ignoreCase = true) ||
+            filters.genres.any { it.equals("Ecchi", ignoreCase = true) })
 
         // Adult options take precedence
         if (isAdult18Plus) {
@@ -235,7 +237,7 @@ class SearchViewModel(
         }
 
         val hasQuery = q.isNotBlank()
-        val isAdultQuery = hasQuery && (
+        val isAdultQuery = isAdultMode && hasQuery && (
             Regex("""\b[a-zA-Z]{2,6}[-_]?\d{2,5}\b""").containsMatchIn(q) ||
             listOf("jav", "uncensored", "pink film", "roman porno", "stepmother", "mother-in-law", "korean wife", "sweet whip", "young mother", "cat3", "mov18plus", "vivamax", "pinoy", "tagalog", "alindog", "sukdulan", "dutdot", "angeli", "raval").any { q.contains(it, ignoreCase = true) }
         )
@@ -516,30 +518,31 @@ class SearchViewModel(
         }
 
         // 6. Adult Content Filter
-        when (filters.adultContent) {
-            "Adult (18+)" -> {
-                res = res.filter {
-                    it.id >= 800000000L || it.genres.any { g ->
-                        g.contains("adult (18+)", ignoreCase = true) || g.contains("korean 18+", ignoreCase = true) || g.contains("jav", ignoreCase = true)
+        val isAdultMode = isAdultProvider()
+        if (!isAdultMode) {
+            res = res.filterNot { repo.isAdultMedia(it) }
+        } else {
+            when (filters.adultContent) {
+                "Adult (18+)" -> {
+                    res = res.filter {
+                        it.id >= 800000000L || it.genres.any { g ->
+                            g.contains("adult (18+)", ignoreCase = true) || g.contains("korean 18+", ignoreCase = true) || g.contains("jav", ignoreCase = true)
+                        }
                     }
                 }
-            }
-            "Adult" -> {
-                res = res.filter {
-                    it.isTmdb || it.genres.any { g -> g.equals("Adult", ignoreCase = true) }
-                }
-            }
-            "Hentai" -> {
-                res = res.filter { it.genres.any { g -> g.contains("Hentai", ignoreCase = true) } }
-            }
-            "Ecchi" -> {
-                res = res.filter { it.genres.any { g -> g.contains("Ecchi", ignoreCase = true) } }
-            }
-            "Family Friendly (Safe)" -> {
-                res = res.filter { item ->
-                    item.id < 800000000L && item.genres.none {
-                        it.contains("adult", ignoreCase = true) || it.contains("erotic", ignoreCase = true) || it.contains("hentai", ignoreCase = true)
+                "Adult" -> {
+                    res = res.filter {
+                        it.isTmdb || it.genres.any { g -> g.equals("Adult", ignoreCase = true) }
                     }
+                }
+                "Hentai" -> {
+                    res = res.filter { it.genres.any { g -> g.contains("Hentai", ignoreCase = true) } }
+                }
+                "Ecchi" -> {
+                    res = res.filter { it.genres.any { g -> g.contains("Ecchi", ignoreCase = true) } }
+                }
+                "Family Friendly (Safe)" -> {
+                    res = res.filterNot { repo.isAdultMedia(it) }
                 }
             }
         }
@@ -559,9 +562,11 @@ class SearchViewModel(
         private val repo: MetadataRepository,
         private val recentRepo: RecentSearchRepository? = null,
         private val mediaTypeManager: MediaTypeManager? = null,
+        private val isAdultProvider: (() -> Boolean)? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = SearchViewModel(repo, recentRepo, mediaTypeManager) as T
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+            SearchViewModel(repo, recentRepo, mediaTypeManager, isAdultProvider ?: { repo.isAdultProvider() }) as T
     }
 
     companion object {

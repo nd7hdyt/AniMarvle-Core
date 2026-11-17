@@ -84,7 +84,20 @@ class SearchFragment : Fragment() {
         val repo = container.metadata
         val recentRepo = container.recentSearches
         val mediaTypeManager = com.animarvle.app.data.MediaTypeManager.getInstance(requireContext())
-        viewModel = ViewModelProvider(this, SearchViewModel.Factory(repo, recentRepo, mediaTypeManager))[SearchViewModel::class.java]
+        val prefs = requireContext().getSharedPreferences(
+            com.animarvle.app.ui.profile.PlayerSettingsFragment.PREFS_NAME,
+            android.content.Context.MODE_PRIVATE,
+        )
+        val isAdultProvider = {
+            prefs.getBoolean(
+                com.animarvle.app.ui.profile.PlayerSettingsFragment.KEY_ADULT_MODE,
+                false,
+            )
+        }
+        viewModel = ViewModelProvider(
+            this,
+            SearchViewModel.Factory(repo, recentRepo, mediaTypeManager, isAdultProvider),
+        )[SearchViewModel::class.java]
 
         // Top controls
         binding.btnClose.setOnClickListener {

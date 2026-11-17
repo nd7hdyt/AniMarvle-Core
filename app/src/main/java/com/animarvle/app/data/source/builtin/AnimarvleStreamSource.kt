@@ -317,15 +317,9 @@ class AnimarvleStreamSource(
 
         val typesToTry = when {
             isAdult -> listOf("hentai")
-            isSeries -> if (mediaType.equals("anime", ignoreCase = true)) listOf("anime", "tv") else listOf("tv", "anime")
-            else -> buildList {
-                if (mediaType.equals("anime", ignoreCase = true)) {
-                    add("anime")
-                    add("movie")
-                } else {
-                    add("movie")
-                }
-            }
+            mediaType.equals("anime", ignoreCase = true) -> listOf("anime")
+            mediaType.equals("tv", ignoreCase = true) || isSeries -> listOf("tv")
+            else -> listOf("movie")
         }
 
         var resolvedType = if (isAdult) "hentai" else mediaType

@@ -323,12 +323,13 @@ class HistoryRepository(context: Context) {
             val knownTvTitles = setOf(
                 "peaky blinders", "the simpsons", "breaking bad", "mobland",
                 "lupin", "the terminal list", "game of thrones", "stranger things",
-                "the boys", "house of the dragon", "better call saul", "severance"
+                "the boys", "house of the dragon", "better call saul", "severance",
+                "american dad!", "american dad", "the body"
             )
             val knownMovieTitles = setOf(
                 "masterplan", "swapped", "the cycle", "foursome",
                 "spider-man: brand new day", "avatar aang: the last airbender",
-                "prey", "hope"
+                "prey", "hope", "remain calm", "the odyssey"
             )
 
             if (knownTvTitles.contains(lowerTitle)) return "TV"
