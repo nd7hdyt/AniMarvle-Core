@@ -549,10 +549,10 @@ class PlayerViewModel(
                 BrandedServer.CAT3_DIRECT, BrandedServer.VIDHIDE -> "🇯🇵"
                 else -> detectedLang?.flagEmoji ?: branded.defaultFlag
             }
+            val isResolvedHoster = srv.key.startsWith("hoster:")
             val status = when {
                 isFailed -> ServerHealthStatus.FAILED
-                isSelected -> ServerHealthStatus.READY
-                _state.value.phase == PlayerPhase.READY && isSelected -> ServerHealthStatus.READY
+                isSelected || isResolvedHoster -> ServerHealthStatus.READY
                 else -> ServerHealthStatus.AVAILABLE
             }
 

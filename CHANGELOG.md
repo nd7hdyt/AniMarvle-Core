@@ -6,6 +6,56 @@ semantic versioning once a release cadence is agreed.
 
 Dates are ISO-8601. Milestones follow `PROMPT.md` §10.
 
+## [0.1.5] - 2026-11-28
+
+### Miru Scraper Port, Chrome 133 403 Bypass & Multi-Audio Download Fixes
+- **Miru `ani.gogo.js` (Animex.one) Ported to Cloudflare Worker (`serverless-worker/worker.js`):**
+  - Implemented `resolveMiruAnimex` (`graphql.animex.one` + `pp.animex.one`) as the primary resolver for the **Kitsune** server, delivering SUB (Japanese) and DUB (English) HLS streams, 24-language `.vtt` subtitles, and Intro/Outro skip timestamps.
+- **Strict CDN 403 Bypass with Chrome 133 Fingerprinting (`ChromeFingerprintInterceptor.kt`, `ExtensionProbe.kt`, `serverless-worker/worker.js`):**
+  - Configured `ExtensionProbe.playbackClient()` with Chrome 133 TLS 1.3/1.2 cipher suites, HTTP/2 ALPN, and `ChromeFingerprintInterceptor` to inject Chrome 133 headers and transparently retry HTTP 403 CDN blocks via the Cloudflare Worker edge proxy (`/proxy/m3u8`, `/proxy/ts`, `/proxy/video`) with matching FNV-1a signatures (`signProxyUrl`).
+  - Hardened `worker.js` proxy routes (`handleVideoProxy`, `handleM3u8Proxy`, `handleSegmentProxy`) with `buildChrome133Headers` and `fetchWithChrome403Retry`.
+  - Added `ChromeFingerprintInterceptorTest.kt` unit tests.
+- **Player Server Status & Multi-Audio Downloads (`PlayerViewModel.kt`, `AnimarvleStreamSource.kt`):**
+  - Fixed `updateServerModalItems()` so already-resolved `hoster:` servers (e.g. Kitsune) render with a green `READY` dot instead of gray `AVAILABLE`.
+  - Fixed `AnimarvleStreamSource.options()` deduplicating only by `serverName` without `audioLanguage`, which had dropped English (DUB) download options in `ChooseQualityBottomSheet`.
+
+### Miru Go (Scriggo) Extension Architecture & Cross-Engine Feasibility
+- **Extension Architecture & SDK Deep Audit (`docs/MIRU_EXTENSION_SDK_RESEARCH_AND_INTEGRATION.md`, `docs/DECISIONS.md` Decision 53):**
+  - Audited the Miru Go Extension SDK specification (`github.com/miru-project/miru-core/pkg/extension/golang/sdk`) across all 7 documentation endpoints.
+  - Investigated Miru's Scriggo execution model: stateless ScriggoVM per entry point, host-level `sync.Map` cache (`sdk.SaveCache`/`sdk.GetCache`), and Scriggo language constraints (no struct methods, no custom interfaces, 153 pre-compiled host packages).
+  - Evaluated Miru V2's two-phase playback pipeline (`Watch` $\rightarrow$ `Mirror`): decoupled mirror list generation from stream URL extraction, reducing initial scraping latency and avoiding upfront rate-limiting.
+  - Analyzed browser TLS fingerprinting (`bogdanfinn/tls-client` spoofing `chrome_133`) and compared with Animarvle's Cloudflare Worker edge relay (`serverless-worker/worker.js`) and OkHttp `CloudflareInterceptor` (`ExtensionProbe.kt`).
+  - Defined actionable integration tracks: porting Miru scrapers to Animarvle's JavaScript edge worker / Kotlin providers, evaluating Miru JS V2 via embedded QuickJS as a 5th extension engine, and adopting deferred stream extraction.
+
+### Official JustWatch / TitanTV Streaming Services Rail & Categories Grid
+- **Streaming Services Home Feed Rail (`item_feed_provider_bubbles.xml`, `item_feed_provider_bubble.xml`, `HomeFeedAdapter.kt`, `HomeViewModel.kt`):**
+  - Replaced generic circular bubbles with official JustWatch / TitanTV brand badges (Netflix, Prime Video, Disney+, Apple TV+, Crunchyroll, Max, Paramount+, Hulu, Peacock, Pluto TV).
+  - Designed rounded rectangular MaterialCardView badges (110dp x 58dp, 16dp corner radius) with zero distortion using edge-extension scaling.
+  - Added section header with bold title **"Streaming Services"** and cyan **"See all"** text button.
+- **Dedicated "Streaming Services" Screen (`StreamingServicesFragment.kt`, `fragment_streaming_services.xml`, `item_streaming_service_grid.xml`, `StreamingServicesAdapter.kt`, `StreamingServicesCatalog.kt`):**
+  - Created full categories screen with back navigation toolbar and subtitle *"Browsing only — titles still play through your own sources"*.
+  - Implemented 3-column Grid (`GridLayoutManager`) displaying 75 official streaming service badges with centered provider labels.
+  - Pre-bundled high-resolution offline badge drawables for all 75 services matching user reference screenshots.
+  - Registered `streamingServicesFragment` destination in `nav_main.xml`.
+- **Dynamic Provider Catalog Routing & Infinite Pagination (`ProviderCatalogFragment.kt`, `ProviderCatalogViewModel.kt`):**
+  - Extended `ProviderCatalogViewModel` and its `Factory` to dynamically accept `providerId` and `providerRegion` from navigation bundles.
+  - Eliminated the 20-item single-page limitation across all provider catalog tabs (Movies, Series, Anime):
+    - Initial load now fetches dual batches (pages 1 & 2, up to 40 items immediately).
+    - Implemented reactive infinite scroll pagination with `loadMore()`, fetching subsequent pages (pages 3, 4, 5...) as the user scrolls down.
+    - Attached `addOnScrollListener` in `ProviderCatalogFragment.kt` that detects approaching the list end and auto-loads more items.
+    - Updated the Anime tab for mainstream providers (e.g. Netflix, Prime Video, Disney+) to discover both Anime TV series and Anime Movies simultaneously, ensuring full coverage of both features and series.
+    - Tab switches and sort modifications cleanly reset pagination state and scroll position to top.
+  - Tapping any streaming service launches `ProviderCatalogFragment` to discover and browse Movies, TV Series, and Anime from that provider's catalog, while playback routes through Animarvle's multi-source scrapers.
+
+### Home Feed Domain Isolation & Taste Recommendation Quarantine
+- **Taste Recommendation Domain Isolation (`MetadataRepository.kt`, `HomeViewModel.kt`):**
+  - Resolved an issue where the "Your Taste" rail on the Movie Home Tab displayed anime titles.
+  - Root cause: History items with resolver URLs (`https://animarvle-edge...tmdb=...`) were parsed using `toLongOrNull()`, yielding `null` and causing scraper extension IDs (such as KissKH drama episode ID `229443` for *The Body*) to be the sole seeds queried on TMDB. On TMDB, ID `229443` collided with `'Tis Time for "Torture," Princess`, returning anime recommendations that bypassed domain filtering.
+  - Enhanced `watchedIds` extraction in `HomeViewModel.kt` to extract TMDB IDs from resolver query parameters (`[?&]tmdb=(\d+)`) and filter out scraper/extension IDs (`hoster:2434...`).
+  - Implemented `isAnimeMedia(m: MediaUi)` in `MetadataRepository.kt` combining Japanese language (`ja`) with `Animation` genre checking, `isDonghua`, and `isAnimeTitle`. Preserves Western animation (*The Simpsons*, *Spider-Man: Into the Spider-Verse*) and Japanese live-action (*Godzilla Minus One*, *Shōgun*) in Movie/TV domains.
+  - Hardened `tasteRecommendations` and `HomeViewModel` rail creation to strictly quarantine Anime titles to the Anime Home Tab and Movie/TV titles to the Movie Home Tab.
+  - Added unit test suite `AnimeClassificationTest.kt` verifying classification boundaries across Western cartoons, Japanese anime, Japanese live action, adult media, and AniList media.
+
 ## [0.1.4] - 2026-11-17
 
 ### Series Episode Download Targeting & Resolution

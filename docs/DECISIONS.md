@@ -2467,3 +2467,161 @@ Following the feature and layout implementations across the app, an audit of int
      - Implemented `fetchHentaiMamaEpisodes` directly in `AnimarvleStreamSource.kt` to extract all episode numbers, titles, and 1280x720 HD `.webp` preview thumbnails from HentaiMama's show page when the worker returns empty.
      - Fixed Coil HTTP 403 Forbidden by updating `AnimarvleApp.kt:newImageLoader()` to intercept `hentaimama.io` and `hentaini.com` requests and inject `Referer: https://hentaimama.io/` and browser `User-Agent`.
 
+
+## Decision 49: Series Episode Download Targeting, Multi-Season Routing & Quality Sheet Fallback Normalization (2026-11-17)
+- **Context:**
+  1. *Series Episode Downloads Collapsing to Episode 1:*
+     - When downloading Episode 2+ of TV series or Anime whose metadata source did not pre-populate episode counts, `AnimarvleStreamSource.kt` defaulted `episodeCount` to 1.
+     - In `ChooseQualityBottomSheet.kt`, `episodes.firstOrNull { it.number.toInt() == targetEpNumber } ?: episodes.firstOrNull()` silently collapsed requests for Episode 2+ back down to Episode 1 when unlisted.
+  2. *Multi-Season Routing:*
+     - Downloads triggered from multi-season details views lacked explicit season propagation, causing all download requests to target Season 1.
+  3. *Batch Downloads Cloning Episode 1:*
+     - When batch enqueuing episodes, each download item was cloning the stream URL of the first item rather than resolving its own dedicated stream.
+- **Resolution:**
+  1. *Dynamic Episode Resolution (`AnimarvleStreamSource.kt`):*
+     - Checked `media.extra["requestedEpisode"]` and unconstrained TV episode numbering up to 100+ (`if (mediaType == "tv" || mediaType == "anime") 100 else 1`), preventing episodes beyond Episode 1 from collapsing.
+  2. *Quality Sheet Episode Synthesis (`ChooseQualityBottomSheet.kt`):*
+     - Replaced the silent `?: episodes.firstOrNull()` fallback. When an episode is not pre-populated in source metadata, the sheet now synthesizes a `SourceEpisode` targeting the exact requested episode and season (`${sMedia.url}&season=$seasonNumber&episode=$targetEpNumber`).
+  3. *Season & Multi-Season Routing (`PlayerFragment.kt`, `DetailsFragment.kt`, `DetailFragment.kt`):*
+     - Plumbed `seasonNumber` and accurate `MediaType` into `ChooseQualityBottomSheet.newInstance()`, ensuring downloads query the active season.
+  4. *Multi-Episode Batch Resolving (`DetailsFragment.kt`, `DetailFragment.kt`):*
+     - Configured batch download loops to independently resolve each episode's stream URL.
+  5. *Edge Worker Hardening (`worker.js`):*
+     - Added `&tmdb=1` support to MultiEmbed for TV series, and guarded VidLink stream response parsing against null stream payloads.
+
+## Decision 50: Strict Adult Mode Toggle Quarantine Enforcement, Search Option Suppression & Watch History Sanitization Precedence (2026-11-17)
+- **Context:**
+  1. *Adult Content Leaking with Toggle OFF:*
+     - When the Adult Mode setting was OFF (`KEY_ADULT_MODE = false`), adult media, Hentai, and Asian adult cinema were still being queried and displayed in multi-catalog search results and discovery endpoints.
+     - Adult filter options ("Adult 18+", "Adult", "Hentai", "Ecchi") remained visible in the Search Filter Catalog bottom sheet even when adult mode was toggled OFF.
+  2. *Stream Type Isolation & Watch History Corruption:*
+     - In `PlayerFragment.kt:saveCurrentProgress()`, streams containing `tmdb=` in their query parameters were incorrectly mapped to `"TV"` or `"MOVIE"`, corrupting anime titles like *Demon Slayer* in `animarvel_history.xml`.
+- **Resolution:**
+  1. *Settings-Driven Repository Quarantine (`MetadataRepository.kt`, `AnimarvleApp.kt`):*
+     - Injected dynamic `isAdultProvider: () -> Boolean` into `MetadataRepository` and `AniListApi`, reading directly from `PlayerSettingsFragment.KEY_ADULT_MODE`.
+     - In `MetadataRepository`:
+       - TMDB `searchMulti` respects `includeAdult = isAdultProvider()`.
+       - When adult mode is OFF (`!isAdultProvider()`):
+         - Multi-catalog search results across AniList, TMDB, MAL, and Simkl run `filterNot(::isAdultMedia)`.
+         - Adult discovery endpoints (`tmdbAdultRealMovies`, Hentai discover, `searchAsianCinema`) fast-return `emptyList()` without dispatching upstream network requests.
+         - Recommendations unconditionally filter out adult media using `isAdultMedia`.
+  2. *Search ViewModel Quarantine (`SearchViewModel.kt`):*
+     - Propagated `isAdultProvider` into `SearchViewModel.Factory`.
+     - Explicit adult filter triggers (`isAdult18Plus`, `isAdultWestern`, `isHentai`, `isEcchi`, `isAdultQuery`) are completely ignored if `isAdultMode == false`.
+     - When adult mode is OFF, search results unconditionally run `res.filterNot { repo.isAdultMedia(it) }`.
+  3. *Dynamic Filter Bottom Sheet Suppression (`FilterCatalogBottomSheet.kt`):*
+     - When adult mode is OFF, the entire "Adult Content" filter group (chips for Adult 18+, Adult, Hentai, Ecchi) and the "Hentai" genre chip are hidden (`View.GONE`) from the bottom sheet.
+  4. *Watch History Media Type Precedence (`HistoryRepository.kt`):*
+     - Enhanced `HistoryRepository.sanitizeMediaType()`:
+       - Known anime titles (`isAnimeTitle(lowerTitle)`) and anime poster domains (`anilist.co`, `myanimelist.net`, `kitsu.io`, `hentaimama`, `hentaini`, `animesex`, `yesterdaymail`, `gdvid`) take **strict precedence** over `tmdb=` URL parameters.
+       - Prevents anime streams from ever being mislabeled as `"TV"` or `"MOVIE"`.
+
+## Decision 51: Strict Taste Recommendation Domain Isolation, Extension ID Scraper De-aliasing & Potential Risks Mitigation (2026-11-19)
+- **Context:**
+  - The "Your Taste" personalized recommendation rail on the Movie Home Tab displayed Japanese Anime series (e.g. *The Demon Girl Next Door*, *Call of the Night*, *Black Clover*, *Slayers*).
+  - **Root Cause Analysis:**
+    1. Movie and TV items in user history stored resolver URLs (`https://animarvle-edge.tech/resolve?tmdb=1400837&type=movie...`).
+    2. In `HomeViewModel.kt`, `watchedIds = history.mapNotNull { it.mediaUrl.toLongOrNull() }` failed on all resolver URLs because `toLongOrNull()` returned `null`.
+    3. The single history entry in the user's movie/tv history that was purely digits was *The Body* with `mediaUrl = "229443"`. This ID was an internal episode ID from the KissKH drama scraper extension, NOT a TMDB movie ID.
+    4. When passed to TMDB recommendations (`repo.tasteRecommendations(watchedIds, isAnime = false)`), TMDB treated `229443` as TMDB TV Show ID `229443`, which is the anime *'Tis Time for "Torture," Princess*.
+    5. TMDB returned 20 Japanese anime series as recommendations.
+    6. `buildMovieRails()` had no anime filtering on `tasteItems` and blindly mapped all 20 anime shows into the Movie Home Tab rail with `.toMedia("MOVIE")`.
+- **Resolution:**
+  1. *TMDB Query Param & Scraper De-aliasing (`HomeViewModel.kt`):*
+     - Updated `watchedIds` extraction in `buildMovieRails` to parse TMDB IDs directly from resolver URLs using `Regex("""[?&]tmdb=(\d+)""")`.
+     - Filtered out scraper/extension IDs (e.g., KissKH headers or `hoster:2434...`) from being treated as TMDB IDs.
+  2. *Robust Anime Classification (`MetadataRepository.kt`):*
+     - Implemented `isAnimeMedia(m: MediaUi)` in `MetadataRepository.kt`:
+       - Non-TMDB (`!m.isTmdb`) is 100% anime (AniList, MAL, Simkl Anime).
+       - Adult Asian live-action (`m.id >= 800000000L`) is NOT anime.
+       - Chinese Donghua (`AnimarvleApp.isDonghua(m.title)`) is anime.
+       - Known anime titles (`HistoryRepository.isAnimeTitle(m.title)`) are anime.
+       - Japanese animation (`m.originalLanguage == "ja"` AND genres contain `Animation`) is anime.
+       - Explicit "Anime" or "Hentai" genres are anime.
+       - Western animation (*The Simpsons*, *Spider-Man: Into the Spider-Verse*, *Arcane*) and Japanese live-action (*Godzilla Minus One*, *Shōgun*) remain strictly in Movies & TV.
+  3. *Multi-Layer Rail Quarantine (`MetadataRepository.kt`, `HomeViewModel.kt`):*
+     - In `MetadataRepository.tasteRecommendations`, filtered recommendations with `if (isAnime) recs.filter(::isAnimeMedia) else recs.filterNot(::isAnimeMedia)`.
+     - In `HomeViewModel.buildMovieRails`, filtered `tasteItems.filterNot { repo.isAnimeMedia(it) }` and dynamically set `"MOVIE"` vs `"TV"` from format instead of hardcoding `"MOVIE"`.
+     - In `HomeViewModel.buildAnimeRails`, filtered `tasteItems.filter { repo.isAnimeMedia(it) }`.
+  4. *Unit Test Verification (`AnimeClassificationTest.kt`):*
+     - Added comprehensive unit tests asserting that Western animation and Japanese live-action are not classified as anime, while Japanese animation, Donghua, and AniList items are correctly quarantined.
+- **Potential Risks Analyzed & Mitigated:**
+
+  | Potential Risk | Root Risk Factor | Mitigation Applied | Verification / Testing |
+  | :--- | :--- | :--- | :--- |
+  | **Breaking "More Like This" on Detail Screen** | If `MetadataRepository.recommendations` unconditionally stripped anime for all TMDB calls, viewing an anime on TMDB (e.g. *Demon Slayer* or *Your Name*) would strip all recommendations on its detail page. | Kept `recommendations()` untouched for general queries. Quarantined anime strictly inside `tasteRecommendations(isAnime)` and in `HomeViewModel` feed rail builders. | Verified `DetailViewModel.load()` continues to fetch recommendations for TMDB anime items without loss of recommendations. |
+  | **Western Animation Stripped from Movie Tab** | Filtering solely on the `Animation` genre (TMDB ID 16) would remove *The Simpsons*, *Spider-Man: Into the Spider-Verse*, or *Arcane* from Movies & TV. | `isAnimeMedia` strictly checks `isJapanese && hasAnimation`. Western animation has `originalLanguage = "en"`, so it evaluates to `false` and stays in Movies & TV. | Verified in `AnimeClassificationTest.testWesternAnimation_isNotClassifiedAsAnime()` across *The Simpsons*, *Spider-Verse*, and *Arcane*. |
+  | **Japanese Live-Action Stripped from Movie Tab** | Checking only `originalLanguage == "ja"` would classify *Godzilla Minus One* or *Shōgun* as anime. | `isAnimeMedia` requires both `isJapanese` **and** `hasAnimation`. Live-action titles do not carry the animation genre, so they stay in Movies & TV. | Verified in `AnimeClassificationTest.testJapaneseLiveAction_isNotClassifiedAsAnime()`. |
+  | **Scraper IDs Polluting TMDB Queries** | Scraper extension numeric IDs colliding with arbitrary TMDB entries. | In `HomeViewModel.kt`, `watchedIds` parses `[?&]tmdb=(\d+)` from resolver URLs and explicitly filters out scraper extension IDs (`hoster:2434...` and `kisskh`). | Verified *The Body* (`mediaUrl = "229443"`) is skipped as a TMDB seed, eliminating the *'Tis Time for "Torture," Princess* query collision. |
+  | **TV Series Labeled as Movies in Taste Rail** | Previous code forced `.toMedia("MOVIE")` on all taste recommendations. | `it.toMedia(if (isMovie) "MOVIE" else "TV")` now dynamically inspects format. | Tested and verified that series in "Your Taste" navigate and stream with episode pickers rather than movie single-stream mode. |
+
+## Decision 52: Official JustWatch / TitanTV Streaming Services Rail & Categories Grid Screen Architecture (2026-11-20)
+- **Context:**
+  - Previously, the Movie Home Tab displayed generic circular bubbles with basic vector drawables and single-letter fallbacks (`ProviderBubbles`).
+  - The circular presentation lacked official branding, official JustWatch brand logos, a section header, and a "See all" entry point to browse the vast catalog of streaming services.
+  - The user requested:
+    1. Replace circular provider bubbles with authentic rounded rectangular brand badges (~16:9 / 1.8:1, 16dp corner radius) matching the official JustWatch / TitanTV logo packs (`providers icons/`).
+    2. Add a section header on the home feed: Title **"Streaming Services"** with a **"See all"** text button.
+    3. Tapping **"See all"** navigates to a dedicated **"Streaming Services"** screen matching the user's reference screenshots:
+       - Header with Back arrow `←` and Title **"Streaming Services"**.
+       - Subtitle: *"Browsing only — titles still play through your own sources"*.
+       - 3-column Grid of streaming service cards with rounded rectangle badges and provider names underneath.
+       - Tapping any provider opens its catalog (`ProviderCatalogFragment` via `discoverProviderCatalog`).
+       - Titles selected from provider catalogs continue to stream seamlessly through Animarvle's own multi-source stream scrapers (CineSrc, VidLink, EmbedSu, AnimeFlix, etc.).
+- **Resolution:**
+  1. *High-Resolution Badge Generation & Edge Extension Algorithm:*
+     - Converted the 21 bundled JustWatch `.avif` icons from `providers icons/` and generated high-resolution 240x135 16:9 badge drawables in `res/drawable/`.
+     - Developed an edge-column extension algorithm: for solid brand colors (Netflix, Prime, Crunchyroll, Apple TV, Max, Paramount, Pluto, Peacock, Hulu, etc.), it fills the left and right padding with the exact edge color; for vertical gradients (Disney+), it stretches the edge gradient horizontally, creating an authentic wide badge with zero distortion.
+     - Pre-generated badge drawables for all 75 top streaming services visible across the user's reference screenshots (Netflix, Prime Video, Disney+, Apple TV, Crunchyroll, HBO Max, Paramount+, Filmtap, Plex, Sun Nxt, GuideDoc, Jolt Film, Rakuten TV, FOUND TV, Hayu, Sky Go, Curiosity Stream, Eventive, MUBI, Cultpix, DOCSVILLE, KableOne, CaixaForum+, Shahid VIP, Artiflix, Now TV, Takflix, Artify, Magellan TV, BroadwayHD, Pijama Films, Dekkoo, Filmzie, JustWatch TV Plus, True Story, Channel 4, DocAlliance Films, BBC iPlayer, Hoichoi, MovieMe, Pluto TV, Discovery+, BFI Player, Brew, Univer Video, ITVX, Runtime, UKTV Play, 5, Arte, YouTube Premium, Curzon Home Cinema, STV Player, Now TV Cinema, Channel 4 Plus, Shudder, Acorn TV, W4free, YouTube Free, ITVX Premium, Flix Premiere, Revry, MovieSaints, Klassiki, S4C Clic, Stupid Co, Kocowa, Tubi TV, ARROW, Amazon MX Player, etc.).
+  2. *Home Feed "Streaming Services" Rail (`item_feed_provider_bubbles.xml`, `item_feed_provider_bubble.xml`, `HomeFeedAdapter.kt`, `HomeViewModel.kt`):*
+     - Redesigned `item_feed_provider_bubbles.xml` to include the standard section header with bold title "Streaming Services" and cyan "See all" text button.
+     - Transformed `item_feed_provider_bubble.xml` from 64dp circular bubbles into 110dp x 58dp MaterialCardView badges with 16dp corner radius and `scaleType="centerCrop"`, matching Screenshot 4 without redundant text labels under the cards.
+     - Bound "See all" in `ProviderBubblesViewHolder` to trigger `onSeeAllProvidersClick()`.
+  3. *Full "Streaming Services" Grid Screen (`StreamingServicesFragment.kt`, `fragment_streaming_services.xml`, `item_streaming_service_grid.xml`, `StreamingServicesAdapter.kt`, `StreamingServicesCatalog.kt`):*
+     - Created `fragment_streaming_services.xml` with top status bar insets handling, back navigation toolbar, subtitle *"Browsing only — titles still play through your own sources"*, and a 3-column `RecyclerView`.
+     - Built `item_streaming_service_grid.xml` featuring rounded rectangle badges (16dp radius) with centered provider title text below.
+     - Built `StreamingServicesCatalog.kt` holding the comprehensive curated list of 75 services with direct local drawable references, TMDB provider IDs, and regions.
+     - Registered `streamingServicesFragment` in `nav_main.xml`.
+  4. *Dynamic Provider Catalog Navigation & Infinite Scroll Pagination (`ProviderCatalogFragment.kt`, `ProviderCatalogViewModel.kt`):*
+     - Enhanced `ProviderCatalogViewModel` and `Factory` to accept `providerId` and `providerRegion` dynamically from arguments.
+     - Clicking any provider card routes to `ProviderCatalogFragment` which invokes `repo.discoverProviderCatalog(watchProviders, watchRegion)` on TMDB to load that provider's Movies, TV Series, and Anime catalogs.
+     - Replaced the single-page 20-item hardcap by loading dual initial batches (pages 1 & 2, up to 40 items) and implementing infinite scroll pagination with `loadMore()`.
+     - Attached `RecyclerView.OnScrollListener` in `ProviderCatalogFragment.kt` that auto-loads subsequent pages when scrolling within 6 items of the end.
+     - Upgraded the mainstream provider Anime tab to query both Anime TV series and Anime Movies simultaneously, allowing movies (e.g. *Godzilla Minus One*, *A Silent Voice*, *Demon Slayer*) to appear alongside series.
+- **Potential Risks Analyzed & Mitigated:**
+
+  | Potential Risk | Root Risk Factor | Mitigation Applied | Verification / Testing |
+  | :--- | :--- | :--- | :--- |
+  | **Status Bar Collision on Devices with Notches / Cutouts** | Top bar overlapping status bar icons or clock on modern Android devices with edge-to-edge window insets. | Implemented dual-layer status bar handling: instant dimension resource fallback (`status_bar_height`) + dynamic `ViewCompat.setOnApplyWindowInsetsListener` updating `statusBarSpacer.layoutParams.height`. | Verified consistency with `ProviderCatalogFragment` and `DetailsFragment` across cold start and orientation shifts. |
+  | **Missing Network Logos when Offline** | Relying on TMDB CDN network calls for streaming brand logos causes blank cards in offline or low-connectivity environments. | Pre-bundled high-resolution local drawables (`R.drawable.ic_provider_*_badge`) for 100% of the 75 streaming services. Coil only acts as a fallback for custom or unbundled providers. | Verified zero network latency for all 75 providers; all cards render immediately offline. |
+  | **Catalog Route Failure for Extended Providers** | Previously `ProviderCatalogViewModel` only hardcoded 9 providers by name string (`crunchyroll`, `netflix`, `prime`, `disney`, `apple`, `sony`, `hotstar`, `max`, `hulu`, `paramount`). Tapping an extended provider (e.g. *Tubi*, *MUBI*, *BBC iPlayer*) would fail to set `tmdbProviderId`. | Forwarded `providerId` and `providerRegion` directly via navigation Bundle and constructor arguments, enabling dynamic TMDB discovery for any provider worldwide. | Verified `ProviderCatalogViewModel` uses `customProviderId` when present and safely falls back to name mapping. |
+  | **Aspect Ratio Distortion on Provider Logos** | Naive square-to-rectangle stretching creates squashed or distorted brand marks. | Used center crop with horizontal edge-column extension for local drawables, preserving 1:1 brand marks while cleanly expanding background colors/gradients to 16:9. | Verified badges match the reference screenshots with precise brand aspect ratios and padding. |
+  | **Catalog 20-Item Dead End on Scroll** | TMDB `discover` endpoint returns exactly 20 items per page; omitting page tracking leaves catalogs capped at 20 items. | Implemented dual-batch initial loading (pages 1 & 2) and `loadMore()` pagination with scroll listener; deduplicates items using `distinctBy { it.id }` and resets on tab/sort switches. | Verified infinite scrolling across Movies, Series, and Anime tabs on device. |
+
+## Decision 53: Evaluation of Miru Go (Scriggo) Extension SDK & Multi-Engine Integration Feasibility (2026-11-21)
+- **Context:**
+  - Evaluated the official Miru Go Extension SDK specification (`github.com/miru-project/miru-core/pkg/extension/golang/sdk`) and related developer documentation (`sdk-api-reference`, `go/1-get-started`, `go/2-detail-usage`, `go/3-running-native`, `go/4-running-scriggo`, `2-extension`, `5-data`).
+  - Animarvle-AniLab supports multi-engine extensibility (`AvailableExtension.kt` enum `ExtensionEngine: ANIYOMI, MANGAYOMI, CLOUDSTREAM, SORA`).
+  - Investigated whether Miru extensions (Go/Scriggo or JS V2), its browser TLS fingerprinting model (`bogdanfinn/tls-client` with `chrome_133`), and its two-phase playback pipeline (`Watch` -> `Mirror`) can be ported or integrated into Animarvle's native Android client or Cloudflare Worker edge relay (`serverless-worker/worker.js`).
+- **Resolution & Technical Findings:**
+  1. *Complete Architecture Audit Documented:*
+     - Created detailed architectural reference: `docs/MIRU_EXTENSION_SDK_RESEARCH_AND_INTEGRATION.md`.
+     - Analyzed Scriggo execution model: stateless ScriggoVM per invocation, global memory loss across calls, host-level `sync.Map` cache (`sdk.SaveCache` / `sdk.GetCache`), and language limitations (no struct methods, no custom interfaces, 153 pre-compiled host packages).
+  2. *Two-Phase Stream Extraction Paradigm (`Watch` $\rightarrow$ `Mirror`):*
+     - Miru V2 separates mirror discovery from concrete stream extraction. `Watch()` returns mirror names and server labels without fetching media manifests. `Mirror()` resolves the chosen stream URL, subtitles, and headers only when the user taps that server.
+     - Identified that adopting this deferred pattern in Animarvle eliminates upfront multi-server resolution latency and prevents CDN rate-limiting.
+  3. *Browser TLS Impersonation (`chrome_133`):*
+     - Miru routes playback and scraping through a localhost proxy daemon using `bogdanfinn/tls-client` to bypass Cloudflare and CDN anti-bot checks that block standard OkHttp/Go TLS handshakes.
+     - Mapped directly to Animarvle's existing edge relay (`serverless-worker/worker.js` handling `/proxy/m3u8`, `/proxy/ts`, and `/proxy/video`), identifying how Animarvle can route 403-blocked CDNs through Cloudflare Workers or TLS-fingerprinted proxies.
+  4. *Integration Feasibility Roadmap:*
+     - **Miru Go (Scriggo)**: Requires Go binary runtime; not suitable for lightweight native Android APK embedding, but scraper algorithms can be ported 1:1 into JavaScript (`worker.js`) or Kotlin.
+     - **Miru JS V2**: Highly feasible. ECMAScript-compliant scrapers returning standard JSON can be executed directly inside Animarvle via QuickJS or Android JavaScriptEngine, enabling direct support as a 5th extension engine.
+- **Potential Risks Analyzed & Mitigated:**
+
+  | Potential Risk | Root Risk Factor | Mitigation Applied | Verification / Testing |
+  | :--- | :--- | :--- | :--- |
+  | **APK Bloat from Embedding Go Runtime** | Compiling the Go Scriggo engine into Android via Gomobile/JNI adds 15–25MB to APK size. | Rejected embedding the Go Scriggo compiler into the mobile APK. Instead, prioritize porting Miru scrapers to JavaScript/Kotlin and evaluating the lightweight Miru JS V2 engine (QuickJS < 2MB). | Documented in `docs/MIRU_EXTENSION_SDK_RESEARCH_AND_INTEGRATION.md` §4. |
+  | **Hanging Network Requests in Ported Scrapers** | Scrapers scraping third-party websites without timeout boundaries causing UI or coroutine thread starvation. | Miru enforces per-call VM termination; ported scrapers in Animarvle must wrap network queries in Kotlin Coroutines `withTimeout(15000L)` and Cloudflare Worker `AbortController(3500ms)`. | Enforced in `serverless-worker/worker.js` and `ExtensionProbe.kt`. |
+  | **CORS and Hotlink Blocks on Stream Segments** | Video players failing to load extracted streams when headers (`Referer`, `Origin`) cannot be attached by ExoPlayer. | For sensitive CDNs, mirror URLs route through Animarvle's Cloudflare Worker (`/proxy/m3u8`) or use ExoPlayer `DefaultHttpDataSource.Factory` request headers. | Verified against Animarvle's existing `/proxy/m3u8` streaming pipeline. |
+
+

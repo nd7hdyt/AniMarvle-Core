@@ -37,6 +37,8 @@ data class ProviderLogo(
     val initial: String = name.take(1).uppercase(),
     val brandBgColor: Int = 0,
     val brandTextColor: Int = 0xFFFFFFFF.toInt(),
+    val tmdbProviderId: String? = null,
+    val region: String = "US",
 )
 
 /**

@@ -49,6 +49,7 @@ class MetadataRepository(
     }
 
     fun isAdultMedia(m: MediaUi): Boolean = Companion.isAdultMedia(m)
+    fun isAnimeMedia(m: MediaUi): Boolean = Companion.isAnimeMedia(m)
 
     suspend fun trending(): List<MediaUi> = runCatching {
         val res = api.trending().map(AniListMapper::toMediaUi)
@@ -479,20 +480,19 @@ class MetadataRepository(
         val isTv = mediaType?.equals("tv", ignoreCase = true) == true || mediaType?.equals("series", ignoreCase = true) == true
 
         if (preferTmdb) {
-            if (isTv) {
+            val raw = if (isTv) {
                 val tmdbTv = runCatching { tmdb.tvRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
-                if (tmdbTv.isNotEmpty()) return if (!isAdultProvider()) tmdbTv.filterNot(::isAdultMedia) else tmdbTv
-                val tmdbMovie = runCatching { tmdb.movieRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
-                if (tmdbMovie.isNotEmpty()) return if (!isAdultProvider()) tmdbMovie.filterNot(::isAdultMedia) else tmdbMovie
+                if (tmdbTv.isNotEmpty()) tmdbTv
+                else runCatching { tmdb.movieRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
             } else {
                 val tmdbMovie = runCatching { tmdb.movieRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
-                if (tmdbMovie.isNotEmpty()) return if (!isAdultProvider()) tmdbMovie.filterNot(::isAdultMedia) else tmdbMovie
-                val tmdbTv = runCatching { tmdb.tvRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
-                if (tmdbTv.isNotEmpty()) return if (!isAdultProvider()) tmdbTv.filterNot(::isAdultMedia) else tmdbTv
+                if (tmdbMovie.isNotEmpty()) tmdbMovie
+                else runCatching { tmdb.tvRecommendations(id).map(TmdbMapper::toMediaUi) }.getOrDefault(emptyList())
+            }.ifEmpty {
+                if (isTv) runCatching { simkl.popularTv(10) }.getOrDefault(emptyList())
+                else runCatching { simkl.popularMovies(10) }.getOrDefault(emptyList())
             }
-            // Fallback to Simkl popular items as recommendations
-            val simklRecs = if (isTv) runCatching { simkl.popularTv(10) }.getOrDefault(emptyList()) else runCatching { simkl.popularMovies(10) }.getOrDefault(emptyList())
-            return if (!isAdultProvider()) simklRecs.filterNot(::isAdultMedia) else simklRecs
+            return if (!isAdultProvider()) raw.filterNot(::isAdultMedia) else raw
         }
 
         val aniRecs = runCatching { api.recommendations(id).map(AniListMapper::toMediaUi) }.getOrDefault(emptyList())
@@ -892,6 +892,18 @@ class MetadataRepository(
                 }
         }
 
+        fun isAnimeMedia(m: MediaUi): Boolean {
+            if (m.id >= 800000000L) return false
+            if (!m.isTmdb) return true
+            if (AnimarvleApp.isDonghua(m.title)) return true
+            if (com.animarvle.app.ui.player.HistoryRepository.isAnimeTitle(m.title)) return true
+            val isJapanese = m.originalLanguage?.equals("ja", ignoreCase = true) == true
+            val hasAnimation = m.genres.any { it.equals("Animation", ignoreCase = true) }
+            if (isJapanese && hasAnimation) return true
+            if (m.genres.any { it.equals("Anime", ignoreCase = true) || it.equals("Hentai", ignoreCase = true) }) return true
+            return false
+        }
+
         fun normalizeTitle(title: String?): String {
             if (title.isNullOrBlank()) return ""
             return title.lowercase(Locale.ROOT)
@@ -1023,11 +1035,12 @@ class MetadataRepository(
     suspend fun tasteRecommendations(watchedIds: List<Long>, isAnime: Boolean = true): List<MediaUi> = runCatching {
         if (watchedIds.isEmpty()) return@runCatching emptyList()
         val seed = watchedIds.takeLast(3)
-        coroutineScope {
+        val recs = coroutineScope {
             seed.map { id ->
                 async { recommendations(id, preferTmdb = !isAnime) }
             }.awaitAll().flatten().distinctBy { it.id }
         }
+        if (isAnime) recs.filter(::isAnimeMedia) else recs.filterNot(::isAnimeMedia)
     }.getOrDefault(emptyList())
 
     private fun cleanCat3Title(raw: String): String {

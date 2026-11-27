@@ -22,6 +22,7 @@ class HomeFeedAdapter(
     private val onMyListClick: (Media) -> Unit = {},
     private val onSeeAllClick: (String) -> Unit = {},
     private val onProviderClick: (ProviderLogo) -> Unit = {},
+    private val onSeeAllProvidersClick: () -> Unit = {},
     private val onFilterRailHeaderClick: (FeedRow.FilterableRail) -> Unit = {},
     private val onFilterRailOptionSelected: (FeedRow.FilterableRail, String) -> Unit = { _, _ -> },
     private val onFilterRailPillSelected: (FeedRow.FilterableRail, Int) -> Unit = { _, _ -> },
@@ -183,15 +184,21 @@ class HomeFeedAdapter(
     }
 
     inner class ProviderBubblesViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        private val tvRailTitle: TextView? = view.findViewById(R.id.tvRailTitle)
+        private val tvSeeAll: TextView? = view.findViewById(R.id.tvSeeAll)
         private val recyclerView: RecyclerView = view.findViewById(R.id.horizontalRecyclerView)
         private val adapter = ProviderBubbleAdapter { provider -> onProviderClick(provider) }
 
         init {
             recyclerView.layoutManager = LinearLayoutManager(view.context, LinearLayoutManager.HORIZONTAL, false)
             recyclerView.adapter = adapter
+            tvSeeAll?.setOnClickListener {
+                onSeeAllProvidersClick()
+            }
         }
 
         fun bind(row: FeedRow.ProviderBubbles) {
+            tvRailTitle?.text = "Streaming Services"
             adapter.submitList(row.providers)
         }
     }
@@ -304,34 +311,20 @@ class ProviderBubbleAdapter(
     }
 
     inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-        private val bubbleContainer: View = view.findViewById(R.id.bubbleContainer)
-        private val tvInitial: TextView = view.findViewById(R.id.tvProviderInitial)
-        private val tvName: TextView = view.findViewById(R.id.tvProviderName)
+        private val cardContainer: View? = view.findViewById(R.id.cardContainer)
+        private val tvInitial: TextView? = view.findViewById(R.id.tvProviderInitial)
         private val ivIcon: ImageView = view.findViewById(R.id.ivProviderIcon)
 
         fun bind(provider: ProviderLogo) {
-            tvName.text = provider.name
-
-            val circle = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(provider.brandBgColor)
-                if (provider.name == "Netflix") {
-                    setStroke((2f * itemView.resources.displayMetrics.density).toInt(), android.graphics.Color.parseColor("#E50914"))
-                } else {
-                    setStroke((1.5f * itemView.resources.displayMetrics.density).toInt(), android.graphics.Color.parseColor("#26FFFFFF"))
-                }
-            }
-            bubbleContainer.background = circle
-
             if (provider.iconResId > 0) {
                 ivIcon.visibility = View.VISIBLE
                 ivIcon.setImageResource(provider.iconResId)
-                tvInitial.visibility = View.GONE
+                tvInitial?.visibility = View.GONE
             } else {
                 ivIcon.visibility = View.GONE
-                tvInitial.visibility = View.VISIBLE
-                tvInitial.text = provider.initial
-                tvInitial.setTextColor(provider.brandTextColor)
+                tvInitial?.visibility = View.VISIBLE
+                tvInitial?.text = provider.initial
+                tvInitial?.setTextColor(provider.brandTextColor)
             }
 
             itemView.setOnClickListener { onProviderClick(provider) }

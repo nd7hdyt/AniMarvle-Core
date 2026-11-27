@@ -100,7 +100,15 @@ const ALLOWED_STREAM_DOMAINS = [
   "dembed1.com",
   "sbplay2.xyz",
   "script.google.com",
-  "script.googleusercontent.com"
+  "script.googleusercontent.com",
+  // Miru AniGoGo (Animex.one) & Subtitle CDNs
+  "graphql.animex.one",
+  "pp.animex.one",
+  "animex.one",
+  "megavid.se",
+  "playeng.animeapps.top",
+  "hc6kp.mysubsplay.com",
+  "subst.krussdomi.com"
 ];
 
 const LANGUAGE_META = {
@@ -231,6 +239,53 @@ function isPrivateOrBlockedHost(urlString) {
   } catch (_) {
     return true;
   }
+}
+
+const CHROME_133_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
+
+function buildChrome133Headers(referer = "", origin = "", extra = {}) {
+  const headers = {
+    "User-Agent": CHROME_133_UA,
+    "Accept": "*/*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "sec-ch-ua": '"Not(A:Brand";v="99", "Google Chrome";v="133", "Chromium";v="133"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "Sec-Fetch-Dest": "empty",
+    "Sec-Fetch-Mode": "cors",
+    "Sec-Fetch-Site": "cross-site",
+    ...extra
+  };
+  if (referer) headers["Referer"] = referer;
+  if (origin) headers["Origin"] = origin;
+  return headers;
+}
+
+async function fetchWithChrome403Retry(targetUrl, baseHeaders, timeoutMs, isSigned, extraOptions = {}) {
+  const res = await fetchWithManualRedirects(targetUrl, {
+    ...extraOptions,
+    headers: baseHeaders
+  }, timeoutMs, 3, isSigned);
+
+  if (res.status === 403 || res.status === 401) {
+    try {
+      const targetOrigin = new URL(targetUrl).origin;
+      const retryHeaders = {
+        ...baseHeaders,
+        "Referer": `${targetOrigin}/`,
+        "Sec-Fetch-Site": "same-origin"
+      };
+      delete retryHeaders["Origin"];
+      const retryRes = await fetchWithManualRedirects(targetUrl, {
+        ...extraOptions,
+        headers: retryHeaders
+      }, timeoutMs, 3, isSigned);
+      if (retryRes.ok || retryRes.status === 206) {
+        return retryRes;
+      }
+    } catch (_) {}
+  }
+  return res;
 }
 
 // Lightweight deterministic signature helper so CDN child playlists/segments authorized by Worker pass validation
@@ -467,7 +522,7 @@ async function handleSingleResolver(request, url, ctx, env, resolverKey) {
       break;
     }
     case "kitsune": {
-      streams = await resolveAnimeHls(resolvedTitle || title, season, episode, url.origin);
+      streams = await resolveAnimeHls(resolvedTitle || title, season, episode, url.origin, url.searchParams.get("lang") || "");
       break;
     }
     case "onyx": {
@@ -613,9 +668,9 @@ async function handleStreamResolve(request, url, ctx, env) {
         .then(res => { if (res) { if (Array.isArray(res)) streams.push(...res); else streams.push(res); } })
         .catch(() => {})
     );
-    // Kitsune (Gogoanime/Anitaku) - SECONDARY ANIME SERVER
+    // Kitsune (Miru Animex + Gogoanime/Anitaku fallback) - SECONDARY ANIME SERVER
     fetchPromises.push(
-      resolveAnimeHls(resolvedTitle || title, season, episode, url.origin)
+      resolveAnimeHls(resolvedTitle || title, season, episode, url.origin, reqLang)
         .then(res => { if (res) streams.push(...res); })
         .catch(() => {})
     );
@@ -918,9 +973,163 @@ async function resolveVidLink(type, tmdbId, season, episode, workerOrigin, media
   }
 }
 
-// --- Anime HLS Resolver (Kitsune / Anitaku / GogoAnime) -----------------------
+// --- Miru AniGoGo Port (Animex.one GraphQL + REST Resolver) ------------------
 
-async function resolveAnimeHls(title, season, episode, workerOrigin) {
+async function resolveMiruAnimex(title, season = "1", episode = "1", workerOrigin = "", reqLang = "") {
+  const results = [];
+  if (!title) return results;
+
+  const cleanTitle = title.replace(/\s*(\(dub\)|\(sub\)|\(raw\)|\[dub\]|\[sub\]|\[raw\])\s*$/gi, "").trim();
+  const seasonNum = parseInt(season, 10) || 1;
+  const searchTerm = seasonNum > 1 && !/season\s*\d+/i.test(cleanTitle)
+    ? `${cleanTitle} Season ${seasonNum}`
+    : cleanTitle;
+
+  const animexHeaders = buildChrome133Headers("https://animex.one/", "https://animex.one", {
+    "Content-Type": "application/json",
+    "Sec-Fetch-Site": "same-site"
+  });
+
+  try {
+    const query = `
+      query FastSearch($query: String, $limit: Int) {
+        catalogAnime(filter: { query: $query }, limit: $limit) {
+          items {
+            id
+            anilistId
+            titleEnglish
+            titleRomaji
+          }
+        }
+      }
+    `;
+    const searchRes = await fetchWithTimeout("https://graphql.animex.one/graphql", {
+      method: "POST",
+      headers: animexHeaders,
+      body: JSON.stringify({ query, variables: { query: searchTerm, limit: 10 } })
+    }, 3000);
+
+    if (!searchRes.ok) return results;
+    const searchData = await searchRes.json().catch(() => null);
+    let items = searchData?.data?.catalogAnime?.items || [];
+
+    // Fallback search without "Season X" suffix if empty
+    if (!items.length && searchTerm !== cleanTitle) {
+      const fbRes = await fetchWithTimeout("https://graphql.animex.one/graphql", {
+        method: "POST",
+        headers: animexHeaders,
+        body: JSON.stringify({ query, variables: { query: cleanTitle, limit: 10 } })
+      }, 2500);
+      if (fbRes.ok) {
+        const fbData = await fbRes.json().catch(() => null);
+        items = fbData?.data?.catalogAnime?.items || [];
+      }
+    }
+    if (!items.length) return results;
+
+    const matched = items.find(it =>
+      (it.titleEnglish && isConfidentMatch(searchTerm, it.titleEnglish)) ||
+      (it.titleRomaji && isConfidentMatch(searchTerm, it.titleRomaji)) ||
+      (it.titleEnglish && isConfidentMatch(cleanTitle, it.titleEnglish)) ||
+      (it.titleRomaji && isConfidentMatch(cleanTitle, it.titleRomaji))
+    );
+    if (!matched || !matched.id) return results;
+
+    const animeId = matched.id;
+    const epNum = String(parseInt(episode, 10) || 1);
+
+    const srvRes = await fetchWithTimeout(
+      `https://pp.animex.one/rest/api/servers?id=${encodeURIComponent(animeId)}&epNum=${encodeURIComponent(epNum)}`,
+      { headers: animexHeaders },
+      2500
+    );
+    const srvData = srvRes.ok ? await srvRes.json().catch(() => null) : null;
+
+    const pickProviders = (list, fallback) => {
+      if (!Array.isArray(list) || !list.length) return [fallback];
+      const def = list.find(p => p.default)?.id;
+      const others = list.map(p => p.id).filter(id => id && id !== def);
+      return def ? [def, ...others.slice(0, 1)] : others.slice(0, 2);
+    };
+
+    const subProviders = pickProviders(srvData?.subProviders, "nero");
+    const dubProviders = Array.isArray(srvData?.dubProviders) && srvData.dubProviders.length
+      ? pickProviders(srvData.dubProviders, "nero")
+      : [];
+
+    const fetchSourceForType = async (audioType, providers) => {
+      for (const provId of providers) {
+        try {
+          const srcRes = await fetchWithTimeout(
+            `https://pp.animex.one/rest/api/sources?id=${encodeURIComponent(animeId)}&epNum=${encodeURIComponent(epNum)}&type=${audioType}&providerId=${encodeURIComponent(provId)}`,
+            { headers: animexHeaders },
+            3000
+          );
+          if (!srcRes.ok) continue;
+          const srcData = await srcRes.json().catch(() => null);
+          const firstSource = srcData?.sources?.find(s => s && s.url);
+          if (!firstSource) continue;
+
+          const rawUrl = firstSource.url;
+          const ref = srcData?.headers?.Referer || "https://animex.one/";
+          const sig = signProxyUrl(rawUrl);
+          const proxyUrl = workerOrigin
+            ? `${workerOrigin}/proxy/m3u8?url=${encodeURIComponent(rawUrl)}&referer=${encodeURIComponent(ref)}&sig=${sig}`
+            : rawUrl;
+
+          const subtitles = (srcData?.tracks || [])
+            .filter(t => t && t.url)
+            .map(t => ({
+              language: (t.lang || "en").toLowerCase(),
+              title: t.label || t.lang || "Subtitle",
+              url: t.url
+            }));
+
+          const introChap = (srcData?.chapters || []).find(c => /intro/i.test(c.title || ""));
+          const outroChap = (srcData?.chapters || []).find(c => /outro/i.test(c.title || ""));
+
+          const isDub = audioType === "dub";
+          return {
+            serverKey: "kitsune",
+            server: "Kitsune",
+            url: proxyUrl,
+            rawUrl,
+            kind: "hls",
+            quality: firstSource.quality || "auto",
+            audio: isDub ? "DUB" : "SUB",
+            audioLanguage: isDub ? "English" : "Japanese",
+            languageCode: isDub ? "en" : "ja",
+            flag: isDub ? "\ud83c\uddfa\ud83c\uddf8" : "\ud83c\uddef\ud83c\uddf5",
+            headers: { "Referer": ref },
+            subtitles,
+            skipIntro: introChap ? { start: introChap.start, end: introChap.end } : null,
+            skipOutro: outroChap ? { start: outroChap.start, end: outroChap.end } : null
+          };
+        } catch (_) {}
+      }
+      return null;
+    };
+
+    const wantsDub = reqLang === "en" || reqLang === "dub" || reqLang === "english";
+    const wantsSub = reqLang === "ja" || reqLang === "sub" || reqLang === "japanese";
+
+    const tasks = [];
+    if (!wantsDub) tasks.push(fetchSourceForType("sub", subProviders));
+    if (!wantsSub && dubProviders.length) tasks.push(fetchSourceForType("dub", dubProviders));
+
+    const resolved = (await Promise.all(tasks)).filter(Boolean);
+    results.push(...resolved);
+  } catch (_) {}
+
+  return results;
+}
+
+// --- Anime HLS Resolver (Kitsune: Miru Animex + Consumet GogoAnime Fallback) -
+
+async function resolveAnimeHls(title, season, episode, workerOrigin, reqLang = "") {
+  const miruResults = await resolveMiruAnimex(title, season, episode, workerOrigin, reqLang);
+  if (miruResults.length > 0) return miruResults;
+
   const results = [];
   if (!title) return results;
 
@@ -2317,14 +2526,9 @@ async function handleVideoProxy(request, url) {
     return jsonResponse({ error: "Missing or invalid url parameter" }, 400);
   }
 
-  const upstreamHeaders = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-    "Accept": "*/*"
-  };
-  const referer = url.searchParams.get("referer");
-  if (referer) {
-    upstreamHeaders["Referer"] = referer;
-  }
+  const referer = url.searchParams.get("referer") || "";
+  const originParam = url.searchParams.get("origin") || "";
+  const upstreamHeaders = buildChrome133Headers(referer, originParam);
   if (targetUrl.includes("vidlink") || targetUrl.includes("hakunaymatata")) {
     upstreamHeaders["Origin"] = "https://vidlink.pro";
     upstreamHeaders["Referer"] = "https://vidlink.pro/";
@@ -2338,10 +2542,9 @@ async function handleVideoProxy(request, url) {
 
   try {
     const isSigned = Boolean(sig && sig === signProxyUrl(targetUrl));
-    const res = await fetchWithManualRedirects(targetUrl, {
-      headers: upstreamHeaders,
+    const res = await fetchWithChrome403Retry(targetUrl, upstreamHeaders, 10000, isSigned, {
       cf: { cacheTtl: 86400, cacheEverything: true }
-    }, 10000, 3, isSigned);
+    });
 
     const responseHeaders = new Headers();
     Object.entries(corsHeaders()).forEach(([k, v]) => responseHeaders.set(k, v));
@@ -2368,7 +2571,7 @@ async function handleVideoProxy(request, url) {
 
 // --- M3U8 Playlist Proxy & Header Injection --------------------------------
 
-function rewriteUriHelper(rawUri, targetOrigin, targetBasePath, workerOrigin, referer, forcePlaylist = false) {
+function rewriteUriHelper(rawUri, targetOrigin, targetBasePath, workerOrigin, referer, forcePlaylist = false, originParam = "") {
   let abs = rawUri.trim();
   if (!abs.startsWith("http://") && !abs.startsWith("https://")) {
     abs = abs.startsWith("/") ? `${targetOrigin}${abs}` : `${targetBasePath}${abs}`;
@@ -2379,27 +2582,25 @@ function rewriteUriHelper(rawUri, targetOrigin, targetBasePath, workerOrigin, re
     abs.includes(".m3u8");
   const endpoint = isPlaylist ? "/proxy/m3u8" : "/proxy/ts";
   const sig = signProxyUrl(abs);
-  return `${workerOrigin}${endpoint}?url=${encodeURIComponent(abs)}&referer=${encodeURIComponent(referer)}&sig=${sig}`;
+  const originQs = originParam ? `&origin=${encodeURIComponent(originParam)}` : "";
+  return `${workerOrigin}${endpoint}?url=${encodeURIComponent(abs)}&referer=${encodeURIComponent(referer)}${originQs}&sig=${sig}`;
 }
 
 async function handleM3u8Proxy(request, url) {
   const targetUrl = url.searchParams.get("url");
   const referer = url.searchParams.get("referer") || "https://google.com/";
+  const originParam = url.searchParams.get("origin") || "";
   const sig = url.searchParams.get("sig") || "";
 
   if (!targetUrl || !isAuthorizedProxyRequest(targetUrl, sig)) {
     return jsonResponse({ error: "Missing or unauthorized url parameter" }, 400);
   }
 
-  const upstreamHeaders = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-    "Referer": referer,
-    "Accept": "*/*"
-  };
+  const upstreamHeaders = buildChrome133Headers(referer, originParam);
 
   try {
     const isSigned = Boolean(sig && sig === signProxyUrl(targetUrl));
-    const response = await fetchWithManualRedirects(targetUrl, { headers: upstreamHeaders }, 6000, 3, isSigned);
+    const response = await fetchWithChrome403Retry(targetUrl, upstreamHeaders, 6000, isSigned);
     if (!response.ok) {
       return new Response(response.body, { status: response.status, headers: corsHeaders() });
     }
@@ -2431,7 +2632,8 @@ async function handleM3u8Proxy(request, url) {
             finalBasePath,
             url.origin,
             referer,
-            isChildPlaylistTag
+            isChildPlaylistTag,
+            originParam
           );
           return `URI="${proxied}"`;
         });
@@ -2439,7 +2641,7 @@ async function handleM3u8Proxy(request, url) {
 
       const forceM3u8 = expectVariantOnNextLine;
       expectVariantOnNextLine = false;
-      return rewriteUriHelper(trimmed, finalOrigin, finalBasePath, url.origin, referer, forceM3u8);
+      return rewriteUriHelper(trimmed, finalOrigin, finalBasePath, url.origin, referer, forceM3u8, originParam);
     });
 
     const rewrittenPlaylist = rewrittenLines.join("\n");
@@ -2460,24 +2662,21 @@ async function handleM3u8Proxy(request, url) {
 async function handleSegmentProxy(request, url) {
   const targetUrl = url.searchParams.get("url");
   const referer = url.searchParams.get("referer") || "https://google.com/";
+  const originParam = url.searchParams.get("origin") || "";
   const sig = url.searchParams.get("sig") || "";
 
   if (!targetUrl || !isAuthorizedProxyRequest(targetUrl, sig)) {
     return jsonResponse({ error: "Missing or unauthorized url parameter" }, 400);
   }
 
-  const headers = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-    "Referer": referer,
-    "Accept": "*/*"
-  };
+  const headers = buildChrome133Headers(referer, originParam);
 
   const range = request.headers.get("Range");
   if (range) headers["Range"] = range;
 
   try {
     const isSigned = Boolean(sig && sig === signProxyUrl(targetUrl));
-    const res = await fetchWithManualRedirects(targetUrl, { headers }, 8000, 3, isSigned);
+    const res = await fetchWithChrome403Retry(targetUrl, headers, 8000, isSigned);
     const responseHeaders = new Headers(res.headers);
     Object.entries(corsHeaders()).forEach(([k, v]) => responseHeaders.set(k, v));
     responseHeaders.set("Cache-Control", "public, max-age=86400"); // Segments are immutable

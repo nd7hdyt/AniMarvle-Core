@@ -177,5 +177,19 @@
             android:name="providerName"
             android:defaultValue="Catalog"
             app:argType="string" />
+        <argument
+            android:name="providerId"
+            android:defaultValue="@null"
+            app:argType="string"
+            app:nullable="true" />
+        <argument
+            android:name="providerRegion"
+            android:defaultValue="US"
+            app:argType="string" />
     </fragment>
+
+    <fragment
+        android:id="@+id/streamingServicesFragment"
+        android:name="com.animarvle.app.ui.provider.StreamingServicesFragment"
+        android:label="Streaming Services" />
 </navigation>

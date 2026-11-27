@@ -92,7 +92,15 @@ class HomeViewModel(
             .filter { isAnimeHistory(it) }
             .distinctBy { it.title.trim().lowercase(java.util.Locale.ROOT).replace(Regex("""\s+season\s+\d+.*""", RegexOption.IGNORE_CASE), "") }
         val isTasteUnlocked = history.size >= 10
-        val watchedIds = history.mapNotNull { it.mediaUrl.toLongOrNull() }
+        val watchedIds = history.mapNotNull { item ->
+            val numeric = item.mediaUrl.toLongOrNull()
+            if (numeric != null && numeric > 0 && numeric < 800000000L) {
+                val isExtension = item.serverName?.contains("hoster:2434") == true ||
+                    item.streamHeaders.values.any { it.contains("kisskh", ignoreCase = true) }
+                if (!isExtension) return@mapNotNull numeric
+            }
+            null
+        }
 
         val trendingDef = async { runCatching { repo.trending() }.getOrDefault(emptyList()) }
         val popularSeasonDef = async { runCatching { repo.popularThisSeason() }.getOrDefault(emptyList()) }
@@ -139,8 +147,9 @@ class HomeViewModel(
         }
 
         // 3. Your Taste (ONLY unlocked after >= 10 watches)
-        if (isTasteUnlocked && tasteItems.isNotEmpty()) {
-            rails.add(FeedRow.StandardRail("Your Taste", tasteItems.map { it.toMedia("ANIME") }))
+        val animeTasteItems = tasteItems.filter { repo.isAnimeMedia(it) }
+        if (isTasteUnlocked && animeTasteItems.isNotEmpty()) {
+            rails.add(FeedRow.StandardRail("Your Taste", animeTasteItems.map { it.toMedia("ANIME") }))
         }
 
         // 4. Trending Anime
@@ -210,7 +219,17 @@ class HomeViewModel(
             .filter { !isAnimeHistory(it) }
             .distinctBy { it.title.trim().lowercase(java.util.Locale.ROOT) }
         val isTasteUnlocked = history.size >= 10
-        val watchedIds = history.mapNotNull { it.mediaUrl.toLongOrNull() }
+        val watchedIds = history.mapNotNull { item ->
+            val tmdbInUrl = Regex("""[?&]tmdb=(\d+)""").find(item.mediaUrl)?.groupValues?.get(1)?.toLongOrNull()
+            if (tmdbInUrl != null && tmdbInUrl > 0) return@mapNotNull tmdbInUrl
+            val numeric = item.mediaUrl.toLongOrNull()
+            if (numeric != null && numeric > 0 && numeric < 800000000L) {
+                val isExtension = item.serverName?.contains("hoster:2434") == true ||
+                    item.streamHeaders.values.any { it.contains("kisskh", ignoreCase = true) }
+                if (!isExtension) return@mapNotNull numeric
+            }
+            null
+        }
 
         val tmdbTrendingDef = async { runCatching { repo.tmdbTrending() }.getOrDefault(emptyList()) }
         val tmdbTrendingMoviesDef = async { runCatching { repo.tmdbTrendingMovies() }.getOrDefault(emptyList()) }
@@ -278,8 +297,12 @@ class HomeViewModel(
         rails.add(FeedRow.ProviderBubbles(providers = getBrandedProviders()))
 
         // 4. Your Taste (ONLY unlocked after >= 10 watches)
-        if (isTasteUnlocked && tasteItems.isNotEmpty()) {
-            rails.add(FeedRow.StandardRail("Your Taste", tasteItems.map { it.toMedia("MOVIE") }))
+        val movieTasteItems = tasteItems.filterNot { repo.isAnimeMedia(it) }
+        if (isTasteUnlocked && movieTasteItems.isNotEmpty()) {
+            rails.add(FeedRow.StandardRail("Your Taste", movieTasteItems.map {
+                val isMovie = it.format?.contains("MOVIE", ignoreCase = true) == true
+                it.toMedia(if (isMovie) "MOVIE" else "TV")
+            }))
         }
 
         // 5. Trending Movies / TV
@@ -584,22 +607,26 @@ class HomeViewModel(
     }
 
     private fun getBrandedProviders(): List<ProviderLogo> = listOf(
-        // Prime Video: Vibrant Amazon Prime Blue (#00A8E1) with crisp white P
-        ProviderLogo("p2", "Prime Video", R.drawable.ic_provider_prime, "P", android.graphics.Color.parseColor("#00A8E1"), android.graphics.Color.parseColor("#FFFFFF")),
-        // Netflix: Deep black with signature Netflix Red accent border & bold white/red N
-        ProviderLogo("p1", "Netflix", R.drawable.ic_provider_netflix, "N", android.graphics.Color.parseColor("#0F0F14"), android.graphics.Color.parseColor("#E50914")),
-        // Sony LIV: Deep purple gradient tone (#25103F) with cyan text
-        ProviderLogo("p6", "Sony LIV", R.drawable.ic_provider_sonyliv, "LIV", android.graphics.Color.parseColor("#25103F"), android.graphics.Color.parseColor("#00E5FF")),
-        // Crunchyroll: Vibrant Crunchyroll Orange (#F47521) with white CR
-        ProviderLogo("p5", "Crunchyroll", R.drawable.ic_provider_crunchyroll, "CR", android.graphics.Color.parseColor("#F47521"), android.graphics.Color.parseColor("#FFFFFF")),
-        // Hotstar: Deep Navy Blue (#0A192F) with gold star
-        ProviderLogo("p7", "Hotstar", R.drawable.ic_provider_hotstar, "★", android.graphics.Color.parseColor("#0A192F"), android.graphics.Color.parseColor("#FFC800")),
-        // Disney+: Rich Disney Blue (#0063E5) with white D+
-        ProviderLogo("p3", "Disney+", R.drawable.ic_provider_disney, "D+", android.graphics.Color.parseColor("#0063E5"), android.graphics.Color.parseColor("#FFFFFF")),
-        // Apple TV+: Sleek graphite dark gray (#2C2C2E) with white tv+
-        ProviderLogo("p4", "Apple TV+", R.drawable.ic_provider_appletv, "tv+", android.graphics.Color.parseColor("#2C2C2E"), android.graphics.Color.parseColor("#FFFFFF")),
-        // Max: Electric Warner Bros Blue (#002BE7) with white MAX
-        ProviderLogo("p8", "Max", 0, "MAX", android.graphics.Color.parseColor("#002BE7"), android.graphics.Color.parseColor("#FFFFFF")),
+        // Netflix: Signature official JustWatch badge
+        ProviderLogo("p1", "Netflix", R.drawable.ic_provider_netflix_badge, "N", android.graphics.Color.parseColor("#0F0F14"), android.graphics.Color.parseColor("#E50914"), "8", "US"),
+        // Prime Video: Official JustWatch badge
+        ProviderLogo("p2", "Prime Video", R.drawable.ic_provider_prime_badge, "P", android.graphics.Color.parseColor("#FFFFFF"), android.graphics.Color.parseColor("#00A8E1"), "9", "US"),
+        // Disney+: Official JustWatch badge
+        ProviderLogo("p3", "Disney+", R.drawable.ic_provider_disney_badge, "D+", android.graphics.Color.parseColor("#0063E5"), android.graphics.Color.parseColor("#FFFFFF"), "337", "US"),
+        // Apple TV+: Official JustWatch badge
+        ProviderLogo("p4", "Apple TV+", R.drawable.ic_provider_appletv_badge, "tv+", android.graphics.Color.parseColor("#2C2C2E"), android.graphics.Color.parseColor("#FFFFFF"), "350", "US"),
+        // Crunchyroll: Official JustWatch badge
+        ProviderLogo("p5", "Crunchyroll", R.drawable.ic_provider_crunchyroll_badge, "CR", android.graphics.Color.parseColor("#F47521"), android.graphics.Color.parseColor("#FFFFFF"), "283", "US"),
+        // Max: Official JustWatch badge
+        ProviderLogo("p8", "Max", R.drawable.ic_provider_max_badge, "MAX", android.graphics.Color.parseColor("#002BE7"), android.graphics.Color.parseColor("#FFFFFF"), "1899", "US"),
+        // Paramount+: Official JustWatch badge
+        ProviderLogo("p9", "Paramount+", R.drawable.ic_provider_paramount_badge, "P+", android.graphics.Color.parseColor("#0064FF"), android.graphics.Color.parseColor("#FFFFFF"), "531", "US"),
+        // Hulu: Official JustWatch badge
+        ProviderLogo("p10", "Hulu", R.drawable.ic_provider_hulu_badge, "H", android.graphics.Color.parseColor("#1CE783"), android.graphics.Color.parseColor("#FFFFFF"), "15", "US"),
+        // Peacock: Official JustWatch badge
+        ProviderLogo("p11", "Peacock", R.drawable.ic_provider_peacock_badge, "P", android.graphics.Color.parseColor("#000000"), android.graphics.Color.parseColor("#FFFFFF"), "386", "US"),
+        // Pluto TV: Official JustWatch badge
+        ProviderLogo("p12", "Pluto TV", R.drawable.ic_provider_pluto_badge, "PLUTO", android.graphics.Color.parseColor("#000000"), android.graphics.Color.parseColor("#FFFFFF"), "300", "US"),
     )
 
     class Factory(

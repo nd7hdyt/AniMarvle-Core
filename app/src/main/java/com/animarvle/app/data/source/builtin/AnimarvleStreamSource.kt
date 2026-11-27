@@ -427,12 +427,13 @@ class AnimarvleStreamSource(
                                         }
                                     }
 
-                                    // De-duplicate redundant clone servers (e.g. Nebula when Halo is present or exact duplicate URLs)
+                                    // De-duplicate redundant clone servers per audio language (preserve SUB vs DUB on the same server)
                                     val isDuplicateServer = serverList.any { existing ->
-                                        existing.label.equals(serverName, ignoreCase = true) ||
+                                        val sameLang = existing.audioLanguage.equals(audioLang, ignoreCase = true)
+                                        (sameLang && existing.label.equals(serverName, ignoreCase = true)) ||
                                         existing.key.substringAfterLast("|") == streamUrl ||
-                                        (existing.label.equals("Halo", ignoreCase = true) && serverName.equals("Nebula", ignoreCase = true)) ||
-                                        (existing.label.equals("Nebula", ignoreCase = true) && serverName.equals("Halo", ignoreCase = true))
+                                        (sameLang && existing.label.equals("Halo", ignoreCase = true) && serverName.equals("Nebula", ignoreCase = true)) ||
+                                        (sameLang && existing.label.equals("Nebula", ignoreCase = true) && serverName.equals("Halo", ignoreCase = true))
                                     }
                                     if (isDuplicateServer) {
                                         Log.d(TAG, "Skipping redundant duplicate server option: $serverName ($streamUrl)")

@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.animarvle.app.AnimarvleApp
 import com.animarvle.app.R
 import com.animarvle.app.databinding.FragmentProviderCatalogBinding
@@ -45,12 +46,14 @@ class ProviderCatalogFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         val providerName = arguments?.getString("providerName") ?: "Catalog"
+        val providerId = arguments?.getString("providerId")
+        val providerRegion = arguments?.getString("providerRegion")
         binding.tvProviderName.text = providerName
 
         val app = requireActivity().application as AnimarvleApp
         viewModel = ViewModelProvider(
             this,
-            ProviderCatalogViewModel.Factory(app.container.metadata, providerName)
+            ProviderCatalogViewModel.Factory(app.container.metadata, providerName, providerId, providerRegion)
         )[ProviderCatalogViewModel::class.java]
 
         // Initial fallback from system resource identifier so it's never 0dp even before insets dispatch
@@ -82,11 +85,25 @@ class ProviderCatalogFragment : Fragment() {
         catalogAdapter = ProviderCatalogAdapter { media ->
             navigateToDetails(media)
         }
-        binding.rvProviderCatalog.layoutManager = GridLayoutManager(requireContext(), 3)
+        val gridLayoutManager = GridLayoutManager(requireContext(), 3)
+        binding.rvProviderCatalog.layoutManager = gridLayoutManager
         binding.rvProviderCatalog.adapter = catalogAdapter
+
+        // Infinite scroll pagination listener
+        binding.rvProviderCatalog.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dy <= 0) return
+                val totalItemCount = gridLayoutManager.itemCount
+                val lastVisibleItem = gridLayoutManager.findLastVisibleItemPosition()
+                if (totalItemCount > 0 && lastVisibleItem >= totalItemCount - 6) {
+                    viewModel.loadMore()
+                }
+            }
+        })
 
         // Setup Category Pill Listeners
         binding.rgCategories.setOnCheckedChangeListener { _, checkedId ->
+            binding.rvProviderCatalog.scrollToPosition(0)
             when (checkedId) {
                 binding.tabMovies.id -> viewModel.setCategory("MOVIE")
                 binding.tabSeries.id -> viewModel.setCategory("SERIES")
@@ -116,6 +133,7 @@ class ProviderCatalogFragment : Fragment() {
                 title = "",
                 rows = rows
             ) { index ->
+                binding.rvProviderCatalog.scrollToPosition(0)
                 val selected = when (index) {
                     0 -> CatalogSort.POPULAR
                     1 -> CatalogSort.NEWEST

@@ -234,3 +234,41 @@ case is PlayerCommand.Prepare -> {
 | Server Switching (Pinoy $\rightarrow$ Cat3 $\rightarrow$ Pinoy) | Samsung Galaxy A54 (`R5CW9155X1H`) | Switching between servers is instant; positions are preserved; servers do not morph names or vanish. |
 | Data Usage Test | Samsung Galaxy A54 (`R5CW9155X1H`) | Video starts within 800ms; memory buffer capped at 8 MB; no 30 MB bandwidth spikes. |
 
+---
+
+## 6. Adult Mode Toggle Quarantine & Search Suppression Architecture
+
+### 6.1 State Gatekeeper & Discovery Suppression (`MetadataRepository.kt`, `AnimarvleApp.kt`)
+The Adult Mode setting (`KEY_ADULT_MODE`) in `PlayerSettingsFragment` is dynamically injected into `MetadataRepository` and `AniListApi` as `isAdultProvider: () -> Boolean`.
+- **TMDB Multi-Search:** Requests specify `includeAdult = isAdultProvider()`.
+- **Search Quarantine:** When Adult Mode is OFF (`!isAdultProvider()`):
+  - Multi-catalog search results across AniList, TMDB, MAL, and Simkl run `filterNot(::isAdultMedia)`.
+  - Adult discovery endpoints (`tmdbAdultRealMovies`, Hentai discover, `searchAsianCinema`) immediately return `emptyList()` without issuing network calls.
+  - Recommendations filter out adult media using `isAdultMedia`.
+
+### 6.2 Search View & Bottom Sheet Dynamic Suppression (`SearchViewModel.kt`, `FilterCatalogBottomSheet.kt`)
+- **SearchViewModel:** Explicit adult filter triggers (`isAdult18Plus`, `isAdultWestern`, `isHentai`, `isEcchi`, `isAdultQuery`) are ignored when `isAdultMode == false`. All search output is sanitized via `res.filterNot { repo.isAdultMedia(it) }`.
+- **FilterCatalogBottomSheet:** When adult mode is OFF in user settings, the entire "Adult Content" filter group (chips for Adult 18+, Adult, Hentai, Ecchi) and the "Hentai" genre chip are dynamically removed from view (`View.GONE`).
+
+### 6.3 Watch History Media Type Precedence (`HistoryRepository.kt`)
+In `HistoryRepository.sanitizeMediaType()`:
+- Title keywords (`isAnimeTitle(lowerTitle)`) and known anime poster domains (`anilist.co`, `myanimelist.net`, `kitsu.io`, `hentaimama`, `hentaini`, `animesex`, `yesterdaymail`, `gdvid`) take **strict precedence** over `tmdb=` URL parameters.
+- This prevents anime streams with resolver query parameters from ever being mislabeled as `"TV"` or `"MOVIE"` in watch history.
+
+---
+
+## 7. Taste Recommendation Domain Isolation & Potential Risks Mitigation
+
+### 7.1 Personalized Feed Partitioning
+- **Anime Home Tab ("Your Taste"):** Strictly feeds from anime history seeds and enforces `repo.isAnimeMedia(it)` on all recommendations, mapping them to `ANIME`.
+- **Movie Home Tab ("Your Taste"):** Strictly feeds from TMDB Movie & TV history seeds (`Regex("""[?&]tmdb=(\d+)""")`), filters out scraper extension IDs (`hoster:2434...` / KissKH), and enforces `!repo.isAnimeMedia(it)` on all recommendations, mapping them dynamically to `MOVIE` or `TV`.
+
+### 7.2 Potential Risks Analyzed & Mitigated Matrix
+
+| Potential Risk | Root Risk Factor | Mitigation Applied | Verification / Testing |
+| :--- | :--- | :--- | :--- |
+| **Breaking "More Like This" on Detail Screen** | If `MetadataRepository.recommendations` unconditionally stripped anime for all TMDB calls, viewing an anime on TMDB (e.g. *Demon Slayer* or *Your Name*) would strip all recommendations on its detail page. | Kept `recommendations()` untouched for general queries. Quarantined anime strictly inside `tasteRecommendations(isAnime)` and in `HomeViewModel` feed rail builders. | Verified `DetailViewModel.load()` continues to fetch recommendations for TMDB anime items without loss of recommendations. |
+| **Western Animation Stripped from Movie Tab** | Filtering solely on the `Animation` genre (TMDB ID 16) would remove *The Simpsons*, *Spider-Man: Into the Spider-Verse*, or *Arcane* from Movies & TV. | `isAnimeMedia` strictly checks `isJapanese && hasAnimation`. Western animation has `originalLanguage = "en"`, so it evaluates to `false` and stays in Movies & TV. | Verified in `AnimeClassificationTest.testWesternAnimation_isNotClassifiedAsAnime()` across *The Simpsons*, *Spider-Verse*, and *Arcane*. |
+| **Japanese Live-Action Stripped from Movie Tab** | Checking only `originalLanguage == "ja"` would classify *Godzilla Minus One* or *Shōgun* as anime. | `isAnimeMedia` requires both `isJapanese` **and** `hasAnimation`. Live-action titles do not carry the animation genre, so they stay in Movies & TV. | Verified in `AnimeClassificationTest.testJapaneseLiveAction_isNotClassifiedAsAnime()`. |
+| **Scraper IDs Polluting TMDB Queries** | Scraper extension numeric IDs colliding with arbitrary TMDB entries. | In `HomeViewModel.kt`, `watchedIds` parses `[?&]tmdb=(\d+)` from resolver URLs and explicitly filters out scraper extension IDs (`hoster:2434...` and `kisskh`). | Verified *The Body* (`mediaUrl = "229443"`) is skipped as a TMDB seed, eliminating the *'Tis Time for "Torture," Princess* query collision. |
+| **TV Series Labeled as Movies in Taste Rail** | Previous code forced `.toMedia("MOVIE")` on all taste recommendations. | `it.toMedia(if (isMovie) "MOVIE" else "TV")` now dynamically inspects format. | Tested and verified that series in "Your Taste" navigate and stream with episode pickers rather than movie single-stream mode. |

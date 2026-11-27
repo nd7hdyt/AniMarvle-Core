@@ -399,16 +399,19 @@ object ExtensionProbe {
         val cookieJar = eu.kanade.tachiyomi.network.AndroidCookieJar()
         return OkHttpClient.Builder()
             .connectionPool(okhttp3.ConnectionPool(32, 5, java.util.concurrent.TimeUnit.MINUTES))
+            .connectionSpecs(ChromeFingerprintInterceptor.chromeTlsConnectionSpecs())
+            .protocols(ChromeFingerprintInterceptor.CHROME_PROTOCOLS)
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
             .cookieJar(cookieJar)
+            .addInterceptor(ChromeFingerprintInterceptor())
             .addInterceptor(
                 eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor(
                     context = ctx,
                     cookieManager = cookieJar,
                     defaultUserAgentProvider = {
                         runCatching { eu.kanade.tachiyomi.util.system.WebViewUtil.getInferredUserAgent(ctx) }
-                            .getOrDefault("Mozilla/5.0")
+                            .getOrDefault(ChromeFingerprintInterceptor.CHROME_133_UA)
                     },
                 ),
             )

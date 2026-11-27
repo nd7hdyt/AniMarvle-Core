@@ -97,6 +97,7 @@ class HomeFragment : Fragment() {
             onMyListClick = { media -> openAddToMyList(media) },
             onSeeAllClick = { category -> openCategoryInSearch(category) },
             onProviderClick = { provider -> openProviderCatalog(provider) },
+            onSeeAllProvidersClick = { openStreamingServices() },
             onFilterRailHeaderClick = { row -> openFilterRailInSearch(row) },
             onFilterRailOptionSelected = { row, chosenOption ->
                 viewModel.onFilterRailOptionChanged(row.railId, chosenOption)
@@ -382,8 +383,14 @@ class HomeFragment : Fragment() {
     private fun openProviderCatalog(provider: ProviderLogo) {
         val bundle = Bundle().apply {
             putString("providerName", provider.name)
+            putString("providerId", provider.tmdbProviderId)
+            putString("providerRegion", provider.region)
         }
         findNavController().navigate(R.id.providerCatalogFragment, bundle)
+    }
+
+    private fun openStreamingServices() {
+        findNavController().navigate(R.id.streamingServicesFragment)
     }
 
     private fun startSkeletonAnimation() {
