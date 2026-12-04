@@ -1,5 +1,7 @@
 package com.animarvle.app.ui.mylist
 
+import com.animarvle.app.data.MetadataIdentity
+
 enum class MyListStatus(val key: String, val label: String) {
     WATCHING("watching", "Watching"),
     PLAN_TO_WATCH("plan_to_watch", "Pending"),
@@ -24,6 +26,23 @@ data class MyListItem(
     val updatedAtMs: Long = System.currentTimeMillis(),
     val year: Int? = null,
     val mediaType: String? = null,
+    val metadataProvider: String? = null,
+    val isAnime: Boolean? = null,
 ) {
-    val uniqueKey: String get() = "${mediaType?.uppercase() ?: "UNKNOWN"}:$mediaId"
+    val resolvedProvider: String?
+        get() = MetadataIdentity.inferProvider(metadataProvider, posterUrl, format)
+
+    val resolvedKind: String?
+        get() = MetadataIdentity.inferKind(mediaType, format)
+
+    val uniqueKey: String
+        get() {
+            val normProvider = resolvedProvider
+            val keyType = if (normProvider == MetadataIdentity.PROVIDER_TMDB) {
+                (resolvedKind ?: mediaType)?.uppercase() ?: "UNKNOWN"
+            } else {
+                mediaType?.uppercase() ?: "UNKNOWN"
+            }
+            return if (normProvider != null) "$normProvider:$keyType:$mediaId" else "$keyType:$mediaId"
+        }
 }

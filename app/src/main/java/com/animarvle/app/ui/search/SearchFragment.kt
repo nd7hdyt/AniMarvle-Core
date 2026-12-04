@@ -353,25 +353,36 @@ class SearchFragment : Fragment() {
         if (currentQuery.length >= 2) {
             viewModel.commitSearchQuery(currentQuery)
         }
-        val isMovie = media.format.equals("MOVIE", ignoreCase = true)
-        val isAnimeMedia = !media.isTmdb ||
-            com.animarvle.app.ui.player.HistoryRepository.isAnimeTitle(media.title) ||
-            media.coverUrl?.contains("anilist.co") == true ||
-            media.coverUrl?.contains("myanimelist.net") == true
-        val preferTmdb = if (isAnimeMedia) false else media.isTmdb
-        val mediaType = if (preferTmdb) {
-            if (isMovie) "movie" else "tv"
-        } else {
-            if (isMovie) "movie" else "anime"
-        }
-        openDetails(media.id, mediaType, preferTmdb)
+        val provider = com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(media.isTmdb)
+        val mediaType = com.animarvle.app.data.MetadataIdentity.navigationMediaTypeFor(
+            isTmdb = media.isTmdb,
+            format = media.format,
+        )
+        openDetails(
+            id = media.id,
+            mediaType = mediaType,
+            preferTmdb = media.isTmdb,
+            metadataProvider = provider,
+            expectedTitle = media.title,
+            expectedYear = media.year,
+        )
     }
 
-    private fun openDetails(id: Long, mediaType: String? = null, preferTmdb: Boolean = false) {
+    private fun openDetails(
+        id: Long,
+        mediaType: String? = null,
+        preferTmdb: Boolean = false,
+        metadataProvider: String? = null,
+        expectedTitle: String? = null,
+        expectedYear: Int? = null,
+    ) {
         val args = Bundle().apply {
             putLong("mediaId", id)
             if (mediaType != null) putString("mediaType", mediaType)
             putBoolean("preferTmdb", preferTmdb)
+            metadataProvider?.let { putString("metadataProvider", it) }
+            expectedTitle?.takeIf { it.isNotBlank() }?.let { putString("expectedTitle", it) }
+            expectedYear?.takeIf { it > 0 }?.let { putInt("expectedYear", it) }
         }
         findNavController().navigate(com.animarvle.app.R.id.detailsFragment, args)
     }

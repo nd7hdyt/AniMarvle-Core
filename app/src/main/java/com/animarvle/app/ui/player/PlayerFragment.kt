@@ -148,19 +148,24 @@ class PlayerFragment : Fragment() {
         val mediaId = args.getLong("mediaId", 0L)
         val posterUrl = args.getString("poster")
         val rawMediaTypeStr = args.getString("mediaType") ?: "ANIME"
+        val metadataProviderArg = com.animarvle.app.data.MetadataIdentity.normalizeProvider(
+            args.getString("metadataProvider")
+        )
         val isHentai = args.getBoolean("isHentai", false) ||
                 (rawMediaTypeStr.equals("ANIME", ignoreCase = true) && com.animarvle.app.data.MetadataRepository.isAdultTitle(mediaTitle))
         val isAdultAsianArg = args.getBoolean("isAsianAdult", args.getBoolean("isAdult", false))
         val isAdultAsian = !isHentai && (isAdultAsianArg || mediaId >= 800000000L || rawMediaUrl.contains("cat3movie") || rawMediaUrl.contains("pinoy") || rawMediaUrl.contains("jav") || AnimarvleApp.isAsianAdultTitle(mediaTitle) || AnimarvleApp.isPinoyTitle(mediaTitle))
-        val sanitizedTypeStr = if (isAdultAsian) "MOVIE" else if (isHentai) "ANIME" else HistoryRepository.sanitizeMediaType(
+        val isExplicitAnimeArg = args.getBoolean("isAnime", false)
+        val sanitizedTypeStr = if (isAdultAsian) "MOVIE" else if (isHentai || isExplicitAnimeArg) "ANIME" else HistoryRepository.sanitizeMediaType(
             rawMediaTypeStr,
             mediaTitle,
             rawMediaUrl,
-            posterUrl = posterUrl
+            posterUrl = posterUrl,
+            metadataProvider = metadataProviderArg,
         )
         val rawMediaType = PlayerViewModel.typeFrom(sanitizedTypeStr)
         val isDonghua = AnimarvleApp.isDonghua(mediaTitle)
-        val mediaType = if (isAdultAsian) MediaType.MOVIE else if (isDonghua || isHentai) MediaType.ANIME else rawMediaType
+        val mediaType = if (isAdultAsian) MediaType.MOVIE else if (isDonghua || isHentai || isExplicitAnimeArg) MediaType.ANIME else rawMediaType
         val sourceId = args.getLong("sourceId", 0L).takeIf { it != 0L }
         val baseSources = container.sourcesFor(mediaType, mediaTitle)
         val sources = if (isAdultAsian) {
@@ -305,7 +310,11 @@ class PlayerFragment : Fragment() {
                 initialSourceMedia = initialSourceMedia,
                 mediaTitle = mediaTitle,
                 audio = PlayerViewModel.audioFrom(
-                    args.getString("audio") ?: if (prefs.getBoolean(com.animarvle.app.ui.profile.PlayerSettingsFragment.KEY_DEFAULT_DUB, false)) "DUB" else "SUB"
+                    if (mediaType == MediaType.ANIME) {
+                        args.getString("audio") ?: if (prefs.getBoolean(com.animarvle.app.ui.profile.PlayerSettingsFragment.KEY_DEFAULT_DUB, false)) "DUB" else "SUB"
+                    } else {
+                        "SUB"
+                    }
                 ),
                 initialEpisodeNumber = initialEpNum,
                 initialSeasonNumber = initialSeasonNum,
@@ -522,6 +531,10 @@ class PlayerFragment : Fragment() {
                         }
                     }
                 }
+                val selectedSubtitle = viewModel.state.value.selectedSubtitle
+                if (selectedSubtitle != null) {
+                    player?.let { p -> selectMatchingTextTrack(p, tracks, selectedSubtitle) }
+                }
                 viewModel.rebuildAudioOptions(tracks)
             }
 
@@ -557,6 +570,25 @@ class PlayerFragment : Fragment() {
                     }
                     binding.errorBackButton.setOnClickListener {
                         findNavController().navigateUp()
+                    }
+                }
+            }
+        })
+
+        exo.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onLoadError(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+                mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+                error: java.io.IOException,
+                wasCanceled: Boolean,
+            ) {
+                if (!wasCanceled && mediaLoadData.trackType == C.TRACK_TYPE_TEXT) {
+                    val failedUrl = loadEventInfo.uri.toString()
+                    if (failedUrl.isNotBlank()) {
+                        view?.post {
+                            if (isAdded) viewModel.onSubtitleLoadFailed(failedUrl)
+                        }
                     }
                 }
             }
@@ -679,10 +711,17 @@ class PlayerFragment : Fragment() {
         binding.btnAddToList.setOnClickListener {
             val st = viewModel.state.value
             val mId = arguments?.getLong("mediaId", 0L) ?: 0L
+            val poster = arguments?.getString("poster")
+            val (provider, mediaType, isAnime) = resolveIdentityForPersistence(st, poster)
             val sheet = com.animarvle.app.ui.mylist.AddToMyListBottomSheet.newInstance(
                 mediaId = mId,
                 title = st.title,
-                posterUrl = arguments?.getString("poster"),
+                posterUrl = poster,
+                format = if (st.isMovie) "MOVIE" else if (provider == com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB) "TV" else null,
+                year = st.movieYear,
+                mediaType = mediaType,
+                metadataProvider = provider,
+                isAnime = isAnime,
             )
             sheet.show(childFragmentManager, com.animarvle.app.ui.mylist.AddToMyListBottomSheet.TAG)
         }
@@ -967,7 +1006,24 @@ class PlayerFragment : Fragment() {
         val b = _binding ?: return
         val st = if (::viewModel.isInitialized) viewModel.state.value else null
         val mId = arguments?.getLong("mediaId", 0L) ?: 0L
-        val isSaved = items.any { it.mediaId == mId || (st != null && it.title.equals(st.title, ignoreCase = true)) }
+        val poster = arguments?.getString("poster")
+        val isSaved = if (mId > 0L && st != null) {
+            val (provider, mediaType, _) = resolveIdentityForPersistence(st, poster)
+            items.any {
+                com.animarvle.app.data.MetadataIdentity.matchesEntry(
+                    existingMediaId = it.mediaId,
+                    existingProvider = it.metadataProvider,
+                    existingPosterUrl = it.posterUrl,
+                    existingFormat = it.format,
+                    existingMediaType = it.mediaType,
+                    targetMediaId = mId,
+                    targetProvider = provider,
+                    targetMediaType = mediaType,
+                )
+            }
+        } else {
+            items.any { it.mediaId == mId || (st != null && it.title.equals(st.title, ignoreCase = true)) }
+        }
         val accent = AppTheme.accent(requireContext())
         if (isSaved) {
             b.ivAddToList.setImageResource(R.drawable.ic_bookmark_filled)
@@ -1046,6 +1102,34 @@ class PlayerFragment : Fragment() {
         return builder.build()
     }
 
+    private fun selectMatchingTextTrack(p: ExoPlayer, tracks: Tracks, target: SubtitleTrack): Boolean {
+        for (group in tracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until group.length) {
+                val format = group.getTrackFormat(i)
+                val idMatches = format.id == target.url ||
+                    (!format.id.isNullOrBlank() && format.id?.endsWith(target.url) == true)
+                if (idMatches || format.label == target.label) {
+                    val currentParams = p.trackSelectionParameters
+                    val hasOverride = currentParams.overrides[group.mediaTrackGroup]
+                        ?.trackIndices
+                        ?.contains(i) == true
+                    val textEnabled = !currentParams.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+                    if (!hasOverride || !textEnabled) {
+                        p.trackSelectionParameters = currentParams.buildUpon()
+                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .setPreferredTextLanguage(target.language)
+                            .addOverride(TrackSelectionOverride(group.mediaTrackGroup, i))
+                            .build()
+                    }
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private fun applySubtitle(track: SubtitleTrack?) {
         val p = player ?: return
         if (track == null) {
@@ -1056,53 +1140,33 @@ class PlayerFragment : Fragment() {
             return
         }
 
-        val currentTracks = p.currentTracks
-        var matchedGroup: Tracks.Group? = null
-        var matchedIndex = -1
-
-        for (group in currentTracks.groups) {
-            if (group.type == C.TRACK_TYPE_TEXT) {
-                for (i in 0 until group.length) {
-                    val format = group.getTrackFormat(i)
-                    if (format.id == track.url || format.label == track.label) {
-                        matchedGroup = group
-                        matchedIndex = i
-                        break
-                    }
-                }
-            }
-            if (matchedGroup != null) break
+        if (selectMatchingTextTrack(p, p.currentTracks, track)) {
+            return
         }
 
-        if (matchedGroup != null && matchedIndex != -1) {
+        val isAttachedInMediaItem = p.currentMediaItem?.localConfiguration?.subtitleConfigurations
+            ?.any { it.id == track.url || it.uri.toString() == track.url } == true
+        val primaryStream = if (!isAttachedInMediaItem) viewModel.currentStreams().firstOrNull() else null
+
+        if (primaryStream != null) {
+            val allSubs = viewModel.state.value.subtitles
+            val newMediaItem = toMediaItem(primaryStream, allSubs)
+            val currentPos = p.currentPosition.coerceAtLeast(0L)
+            val wasPlaying = p.isPlaying || p.playWhenReady
+            p.setMediaItem(newMediaItem, currentPos)
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .setPreferredTextLanguage(track.language)
-                .addOverride(TrackSelectionOverride(matchedGroup.mediaTrackGroup, matchedIndex))
                 .build()
+            p.prepare()
+            p.playWhenReady = wasPlaying
         } else {
-            val streams = viewModel.currentStreams()
-            val primaryStream = streams.firstOrNull()
-            if (primaryStream != null) {
-                val allSubs = viewModel.state.value.subtitles
-                val newMediaItem = toMediaItem(primaryStream, allSubs)
-                val currentPos = p.currentPosition
-                val isPlaying = p.isPlaying
-                p.setMediaItem(newMediaItem, currentPos)
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .setPreferredTextLanguage(track.language)
-                    .build()
-                if (isPlaying) p.play()
-            } else {
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .setPreferredTextLanguage(track.language)
-                    .build()
-            }
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setPreferredTextLanguage(track.language)
+                .build()
         }
     }
 
@@ -1446,7 +1510,31 @@ class PlayerFragment : Fragment() {
             row.addView(chip)
         }
 
-        binding.errorAudioRow.isVisible = false
+        val fallbackAudios = state.availableFallbackAudios.filter { it != state.audio }
+        if (state.phase == PlayerPhase.FAILED && fallbackAudios.isNotEmpty()) {
+            binding.errorAudioRow.isVisible = true
+            val missingLabel = if (state.audio == Audio.DUB) "Dub" else "Sub"
+            binding.errorTabSub.isVisible = Audio.SUB in fallbackAudios
+            if (binding.errorTabSub.isVisible) {
+                binding.errorTabSub.text = "$missingLabel unavailable — Play SUB"
+                binding.errorTabSub.setBackgroundResource(R.drawable.bg_chip_choice_selected)
+                binding.errorTabSub.setOnClickListener {
+                    val pos = player?.currentPosition ?: 0L
+                    viewModel.selectAudio(Audio.SUB, resumeAtMs = pos)
+                }
+            }
+            binding.errorTabDub.isVisible = Audio.DUB in fallbackAudios
+            if (binding.errorTabDub.isVisible) {
+                binding.errorTabDub.text = "$missingLabel unavailable — Play DUB"
+                binding.errorTabDub.setBackgroundResource(R.drawable.bg_chip_choice_selected)
+                binding.errorTabDub.setOnClickListener {
+                    val pos = player?.currentPosition ?: 0L
+                    viewModel.selectAudio(Audio.DUB, resumeAtMs = pos)
+                }
+            }
+        } else {
+            binding.errorAudioRow.isVisible = false
+        }
     }
 
     // ---- centered chooser dialogs (PROMPT §7.7) ----
@@ -2602,6 +2690,65 @@ class PlayerFragment : Fragment() {
         }
     }
 
+    private fun resolveIdentityForPersistence(
+        state: PlayerUiState,
+        poster: String?,
+    ): Triple<String?, String, Boolean> {
+        val args = arguments
+        val mediaId = args?.getLong("mediaId", 0L) ?: 0L
+        val mediaUrl = state.currentEpisode?.url ?: args?.getString("mediaUrl").orEmpty()
+        val isDonghua = AnimarvleApp.isDonghua(state.title)
+        val rawTypeArg = args?.getString("mediaType")
+        val tmdbKindArg = args?.getString("tmdbKind")
+        val explicitProvider = com.animarvle.app.data.MetadataIdentity.normalizeProvider(
+            args?.getString("metadataProvider")
+        )
+        val explicitPreferTmdb = if (args?.containsKey("preferTmdb") == true) {
+            args.getBoolean("preferTmdb", false)
+        } else null
+        val posterProvider = com.animarvle.app.data.MetadataIdentity.inferProviderFromPosterUrl(poster)
+        val isExplicitAdultAsian = args?.getBoolean("isAsianAdult", args.getBoolean("isAdult", false)) == true ||
+            mediaId >= 800000000L
+        val provider = when {
+            isExplicitAdultAsian -> null
+            explicitProvider != null -> explicitProvider
+            explicitPreferTmdb != null -> com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(explicitPreferTmdb)
+            posterProvider != null -> posterProvider
+            mediaUrl.contains("tmdb=") -> com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB
+            else -> null
+        }
+        val isAnimeFlag = if (args?.containsKey("isAnime") == true) {
+            args.getBoolean("isAnime", false)
+        } else {
+            !isExplicitAdultAsian && (
+                isDonghua ||
+                    provider == com.animarvle.app.data.MetadataIdentity.PROVIDER_ANILIST ||
+                    args?.getBoolean("isHentai", false) == true ||
+                    rawTypeArg.equals("ANIME", ignoreCase = true) ||
+                    HistoryRepository.isAnimeTitle(state.title)
+                )
+        }
+        val mediaType = when (provider) {
+            com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB ->
+                com.animarvle.app.data.MetadataIdentity.inferKind(tmdbKindArg, rawTypeArg)
+                    ?: if (state.isMovie) com.animarvle.app.data.MetadataIdentity.TYPE_MOVIE else com.animarvle.app.data.MetadataIdentity.TYPE_TV
+            com.animarvle.app.data.MetadataIdentity.PROVIDER_ANILIST ->
+                if (state.isMovie || rawTypeArg.equals("MOVIE", ignoreCase = true)) {
+                    com.animarvle.app.data.MetadataIdentity.TYPE_MOVIE
+                } else {
+                    com.animarvle.app.data.MetadataIdentity.TYPE_ANIME
+                }
+            else -> when {
+                isExplicitAdultAsian -> com.animarvle.app.data.MetadataIdentity.TYPE_MOVIE
+                isAnimeFlag -> com.animarvle.app.data.MetadataIdentity.TYPE_ANIME
+                rawTypeArg.equals("TV", ignoreCase = true) -> com.animarvle.app.data.MetadataIdentity.TYPE_TV
+                rawTypeArg.equals("MOVIE", ignoreCase = true) -> com.animarvle.app.data.MetadataIdentity.TYPE_MOVIE
+                else -> if (state.isMovie) com.animarvle.app.data.MetadataIdentity.TYPE_MOVIE else com.animarvle.app.data.MetadataIdentity.TYPE_ANIME
+            }
+        }
+        return Triple(provider, mediaType, isAnimeFlag)
+    }
+
     private fun saveCurrentProgress(positionMs: Long, durationMs: Long) {
         if (positionMs <= 0 || durationMs <= 0) return
         val app = activity?.application as? AnimarvleApp ?: return
@@ -2609,27 +2756,7 @@ class PlayerFragment : Fragment() {
         val mediaUrl = state.currentEpisode?.url ?: arguments?.getString("mediaUrl").orEmpty()
         if (mediaUrl.isBlank()) return
         val poster = arguments?.getString("poster")
-        val isDonghua = AnimarvleApp.isDonghua(state.title)
-        val rawTypeArg = arguments?.getString("mediaType")
-        val isExplicitAnime = isDonghua ||
-            rawTypeArg?.equals("ANIME", ignoreCase = true) == true ||
-            HistoryRepository.isAnimeTitle(state.title) ||
-            poster?.contains("anilist.co") == true ||
-            poster?.contains("myanimelist.net") == true ||
-            poster?.contains("hentai") == true ||
-            poster?.contains("animesex") == true
-        val preferTmdb = if (isExplicitAnime) false else (
-            (arguments?.getBoolean("preferTmdb", false) ?: false) ||
-            mediaUrl.toLongOrNull() != null ||
-            mediaUrl.contains("tmdb=")
-        )
-        val mediaType = when {
-            isExplicitAnime -> "ANIME"
-            !preferTmdb -> "ANIME"
-            rawTypeArg?.equals("TV", ignoreCase = true) == true -> "TV"
-            rawTypeArg?.equals("MOVIE", ignoreCase = true) == true -> "MOVIE"
-            else -> if (state.isMovie) "MOVIE" else "TV"
-        }
+        val (provider, mediaType, isAnime) = resolveIdentityForPersistence(state, poster)
         val streamToSave = currentStreamUrl
         val headersToSave = currentStreamHeaders
         val serverToSave = viewModel.state.value.selectedServer
@@ -2647,6 +2774,8 @@ class PlayerFragment : Fragment() {
                 streamUrl = streamToSave,
                 streamHeaders = headersToSave,
                 serverName = serverToSave,
+                metadataProvider = provider,
+                isAnime = isAnime,
             )
         }
     }
@@ -2736,20 +2865,21 @@ class PlayerFragment : Fragment() {
         val isOffline = arguments?.getBoolean("isOfflineDownload", false) ?: false
         if (isOffline) {
             applyFullscreenUi(true)
-            applySubtitleAppearance()
+            applySubtitleAppearance(overrideLandscape = true)
             return
         }
-        if (!isAutoRotateEnabled()) return
-        if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-            if (!isFullscreen) {
-                applyFullscreenUi(true)
-            }
-        } else if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
-            if (isFullscreen) {
-                applyFullscreenUi(false)
+        if (isAutoRotateEnabled()) {
+            if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                if (!isFullscreen) {
+                    applyFullscreenUi(true)
+                }
+            } else if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
+                if (isFullscreen) {
+                    applyFullscreenUi(false)
+                }
             }
         }
-        applySubtitleAppearance()
+        applySubtitleAppearance(overrideLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
     }
 
     private fun applyFullscreenUi(fullscreen: Boolean) {
@@ -2796,7 +2926,7 @@ class PlayerFragment : Fragment() {
             }
         }
         updateOrientationUi()
-        applySubtitleAppearance()
+        applySubtitleAppearance(overrideLandscape = effectiveFullscreen)
     }
 
     private fun enterFullscreen(fromSensor: Boolean = false) {
@@ -2907,7 +3037,7 @@ class PlayerFragment : Fragment() {
         }
     }
 
-    private fun applySubtitleAppearance() {
+    private fun applySubtitleAppearance(overrideLandscape: Boolean? = null) {
         val subView = _binding?.playerView?.subtitleView ?: return
         val ctx = context ?: return
         val subPrefs = ctx.getSharedPreferences(
@@ -2929,21 +3059,24 @@ class PlayerFragment : Fragment() {
         )
 
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val isLandscapeOrFullscreen = isFullscreen || isLandscape
+        val isLandscapeOrFullscreen = overrideLandscape ?: (isFullscreen || isLandscape)
 
-        // In portrait mini-player (230dp box vs ~392dp landscape height), scale font size down proportionally (0.60x)
-        // so captions don't look gigantic or cover the entire 16:9 video frame.
+        // Keep portrait proportional to the 230dp frame without shrinking to unreadable 10sp.
         val effectiveSizeSp = if (isLandscapeOrFullscreen) {
             subSize.toFloat()
         } else {
-            (subSize.toFloat() * 0.60f).coerceAtLeast(10f)
+            (subSize.toFloat() * 0.78f).coerceAtLeast(12f)
         }
 
         subView.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, effectiveSizeSp)
 
-        // Convert bottom padding dp into SubtitleView bottom padding fraction
-        val maxContainerHeight = if (isLandscapeOrFullscreen) 360f else 230f
-        val bottomFraction = (bottomPaddingDp.toFloat() / maxContainerHeight).coerceIn(0.02f, 0.25f)
+        // Landscape sits comfortably at ~10% from bottom; portrait sits lower (~7% at default 20dp)
+        // so captions stay near the bottom of the 230dp video frame instead of riding up into the picture.
+        val bottomFraction = if (isLandscapeOrFullscreen) {
+            ((bottomPaddingDp.toFloat() + 16f) / 360f).coerceIn(0.08f, 0.28f)
+        } else {
+            (bottomPaddingDp.toFloat() / 280f).coerceIn(0.05f, 0.18f)
+        }
         subView.setBottomPaddingFraction(bottomFraction)
 
         val edgeType = if (outlineEnabled) {

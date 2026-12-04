@@ -120,11 +120,26 @@ class MainActivity : AppCompatActivity() {
 
         val targetMediaId = intent?.getLongExtra("mediaId", -1L) ?: -1L
         val targetMediaType = intent?.getStringExtra("mediaType")
+        val targetProvider = com.animarvle.app.data.MetadataIdentity.normalizeProvider(
+            intent?.getStringExtra("metadataProvider")
+        )
+        val targetTitle = intent?.getStringExtra("expectedTitle")
         if (targetMediaId > 0) {
             val args = Bundle().apply {
                 putLong("mediaId", targetMediaId)
                 if (!targetMediaType.isNullOrBlank()) {
                     putString("mediaType", targetMediaType)
+                }
+                if (targetProvider != null) {
+                    putString("metadataProvider", targetProvider)
+                    putBoolean("preferTmdb", targetProvider == com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB)
+                } else if (intent?.hasExtra("preferTmdb") == true) {
+                    putBoolean("preferTmdb", intent.getBooleanExtra("preferTmdb", false))
+                } else {
+                    putBoolean("providerAmbiguous", true)
+                }
+                if (!targetTitle.isNullOrBlank()) {
+                    putString("expectedTitle", targetTitle)
                 }
             }
             navHost.navController.navigate(R.id.detailsFragment, args)

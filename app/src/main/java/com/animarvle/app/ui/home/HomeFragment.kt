@@ -284,28 +284,66 @@ class HomeFragment : Fragment() {
 
     private fun openDetails(media: Media) {
         val id = media.originalId ?: media.id.toLongOrNull() ?: -1L
-        val isMoviesTv = MediaTypeManager.getInstance(requireContext()).currentMode.value == AppMediaMode.MOVIES_TV
-        val mediaType = media.mediaType ?: if (media.tags.contains("MOVIE")) "MOVIE" else "ANIME"
-        val isExplicitAnime = mediaType.equals("ANIME", ignoreCase = true)
-        val preferTmdb = if (isExplicitAnime) false else isMoviesTv
+        val resolvedProvider = media.isTmdb?.let { com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(it) }
+            ?: com.animarvle.app.data.MetadataIdentity.inferProviderFromPosterUrl(media.posterUrl)
+        val fallbackType = media.mediaType
+            ?: if (media.tags.contains("MOVIE")) "MOVIE"
+            else if (media.tags.contains("SERIES") || media.tags.contains("TV")) "TV"
+            else "ANIME"
         val args = Bundle().apply {
             putLong("mediaId", id)
-            putString("mediaType", mediaType)
-            putBoolean("preferTmdb", preferTmdb)
+            putString("expectedTitle", media.title)
+            media.year?.toIntOrNull()?.takeIf { it > 0 }?.let { putInt("expectedYear", it) }
+            if (resolvedProvider != null) {
+                val isTmdb = resolvedProvider == com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB
+                putString("metadataProvider", resolvedProvider)
+                putBoolean("preferTmdb", isTmdb)
+                putString(
+                    "mediaType",
+                    com.animarvle.app.data.MetadataIdentity.navigationMediaTypeFor(
+                        isTmdb = isTmdb,
+                        format = fallbackType,
+                        fallbackMediaType = fallbackType,
+                    ),
+                )
+            } else {
+                putBoolean("providerAmbiguous", true)
+                putString("mediaType", fallbackType)
+            }
         }
         findNavController().navigate(R.id.detailsFragment, args)
     }
 
     private fun resumePlayback(item: Media) {
         val isDonghua = AnimarvleApp.isDonghua(item.title)
-        val effectiveType = if (isDonghua) "ANIME" else HistoryRepository.sanitizeMediaType(
-            item.mediaType ?: "ANIME",
-            item.title,
-            item.mediaUrl.orEmpty()
-        )
-        val isExplicitAnime = effectiveType.equals("ANIME", ignoreCase = true)
-        val isMoviesTv = MediaTypeManager.getInstance(requireContext()).currentMode.value == AppMediaMode.MOVIES_TV
-        val isTmdb = if (isExplicitAnime) false else (isMoviesTv || effectiveType.equals("MOVIE", ignoreCase = true) || effectiveType.equals("TV", ignoreCase = true))
+        val resolvedProvider = item.isTmdb?.let { com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(it) }
+            ?: com.animarvle.app.data.MetadataIdentity.inferProviderFromPosterUrl(item.posterUrl)
+        val tmdbKind = if (resolvedProvider == com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB) {
+            com.animarvle.app.data.MetadataIdentity.inferKind(item.mediaType, item.tags.firstOrNull())
+        } else null
+        val isAnimeFlag = item.isAnime == true || isDonghua ||
+            resolvedProvider == com.animarvle.app.data.MetadataIdentity.PROVIDER_ANILIST
+        val effectiveType = if (isDonghua || isAnimeFlag) {
+            "ANIME"
+        } else {
+            HistoryRepository.sanitizeMediaType(
+                rawMediaType = item.mediaType ?: "ANIME",
+                title = item.title,
+                mediaUrl = item.mediaUrl.orEmpty(),
+                posterUrl = item.posterUrl,
+                metadataProvider = resolvedProvider,
+            )
+        }
+        val isTmdb = when (resolvedProvider) {
+            com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB -> true
+            com.animarvle.app.data.MetadataIdentity.PROVIDER_ANILIST -> false
+            else -> if (effectiveType.equals("ANIME", ignoreCase = true)) {
+                false
+            } else {
+                val isMoviesTv = MediaTypeManager.getInstance(requireContext()).currentMode.value == AppMediaMode.MOVIES_TV
+                isMoviesTv || effectiveType.equals("MOVIE", ignoreCase = true) || effectiveType.equals("TV", ignoreCase = true)
+            }
+        }
         val id = item.originalId ?: item.mediaUrl?.toLongOrNull() ?: item.id.toLongOrNull() ?: 0L
         val app = requireActivity().application as? AnimarvleApp
         val savedStream = app?.container?.history?.getSavedStream(item.title, item.episodeNumber ?: 1, item.seasonNumber ?: 1)
@@ -331,6 +369,9 @@ class HomeFragment : Fragment() {
             }
             putString("mediaTitle", item.title)
             putString("mediaType", effectiveType)
+            resolvedProvider?.let { putString("metadataProvider", it) }
+            tmdbKind?.let { putString("tmdbKind", it) }
+            putBoolean("isAnime", isAnimeFlag)
             putInt("episodeCount", 0)
             putInt("episodeNumber", item.episodeNumber ?: 1)
             putInt("seasonNumber", item.seasonNumber ?: 1)
@@ -344,6 +385,8 @@ class HomeFragment : Fragment() {
 
     private fun openAddToMyList(media: Media) {
         val id = media.originalId ?: media.id.toLongOrNull() ?: -1L
+        val resolvedProvider = media.isTmdb?.let { com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(it) }
+            ?: com.animarvle.app.data.MetadataIdentity.inferProviderFromPosterUrl(media.posterUrl)
         val sheet = AddToMyListBottomSheet.newInstance(
             mediaId = id,
             title = media.title,
@@ -352,6 +395,9 @@ class HomeFragment : Fragment() {
             score = media.score,
             totalEpisodes = null,
             year = media.year?.toIntOrNull(),
+            mediaType = media.mediaType,
+            metadataProvider = resolvedProvider,
+            isAnime = media.isAnime,
         )
         sheet.show(childFragmentManager, AddToMyListBottomSheet.TAG)
     }

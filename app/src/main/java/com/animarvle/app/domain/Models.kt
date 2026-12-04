@@ -54,6 +54,7 @@ data class ScheduleItem(
     val airingAtEpochSec: Long,
     val format: String?,
     val totalEpisodes: Int?,
+    val isTmdb: Boolean = false,
 )
 
 data class EpisodeMetadata(

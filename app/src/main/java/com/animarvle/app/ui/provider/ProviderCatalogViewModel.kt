@@ -274,10 +274,16 @@ class ProviderCatalogViewModel(
         return rawList.mapIndexed { index, item ->
             val isMovie = category == "MOVIE" || item.format?.contains("MOVIE", ignoreCase = true) == true
             val isSeries = category == "SERIES" || item.format?.contains("TV", ignoreCase = true) == true
-            val type = if (isMovie) "MOVIE" else (if (isSeries) "TV" else "ANIME")
+            val isAnimeContent = category == "ANIME" || com.animarvle.app.data.MetadataRepository.isAnimeMedia(item)
+            val type = if (item.isTmdb) {
+                if (isMovie) "MOVIE" else "TV"
+            } else {
+                if (isMovie) "MOVIE" else (if (isSeries) "TV" else "ANIME")
+            }
 
             val tags = mutableListOf<String>()
-            if (isMovie) tags.add("MOVIE")
+            if (isAnimeContent) tags.add("ANIME")
+            else if (isMovie) tags.add("MOVIE")
             else if (isSeries) tags.add("SERIES")
             else tags.add("ANIME")
 
@@ -300,7 +306,9 @@ class ProviderCatalogViewModel(
                 score = item.score,
                 tags = tags,
                 mediaType = type,
-                originalId = item.id
+                originalId = item.id,
+                isTmdb = item.isTmdb,
+                isAnime = isAnimeContent,
             )
         }
     }

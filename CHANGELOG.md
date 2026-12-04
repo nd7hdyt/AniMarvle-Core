@@ -6,6 +6,28 @@ semantic versioning once a release cadence is agreed.
 
 Dates are ISO-8601. Milestones follow `PROMPT.md` §10.
 
+## [0.1.6] - 2026-12-05
+
+### Metadata Identity Isolation, Subtitle Fixes, Playback Recovery & Security Hardening
+- **Provider Identity & Sync Key Alignment (`MetadataIdentity.kt`, `MyListItem.kt`, `MyListRepository.kt`, `GoogleDriveSyncRepository.kt`, `HistoryRepository.kt`, `MetadataRepository.kt`, `DetailViewModel.kt`, `DetailsFragment.kt`, `DetailFragment.kt`, `HomeFragment.kt`, `HomeModels.kt`, `HomeViewModel.kt`, `ProviderCatalogFragment.kt`, `ProviderCatalogViewModel.kt`, `SearchFragment.kt`, `ScheduleFragment.kt`, `TmdbMapper.kt`, `Models.kt`, `MainActivity.kt`, `PlayerFragment.kt`, `AddToMyListBottomSheet.kt`, `MyListFragment.kt`, `MyListViewModel.kt`):**
+  - Added `MetadataIdentity` so metadata provider (`ANILIST` vs `TMDB`), TMDB kind (`MOVIE` vs `TV`), and anime classification (`isAnime`) are stored and routed independently across My List, Google Drive sync, watch history, Search, Schedule, catalogs, and Detail screens.
+  - Updated `MyListItem.uniqueKey` to use `resolvedProvider` (`PROVIDER:KIND:ID`) so legacy poster-inferred (`anilist.co` / `image.tmdb.org`) and explicit-provider entries share the same key across Google Drive sync merges and deletion tombstones, picking newer timestamps deterministically.
+  - Restricted legacy provider inference strictly to indisputable evidence (`anilist.co` vs `tmdb.org`/`themoviedb.org` poster hosts or AniList-only formats `TV_SHORT`, `OVA`, `ONA`, `SPECIAL`, `MUSIC`, `MANGA`, `NOVEL`, `ONE_SHOT`); guarded `fetchTmdbDetails` so failed TMDB TV/Movie lookups never fall back to the colliding opposite kind without a matching `expectedTitle`.
+  - Migrated `HistoryRepository` JSON serialization to `kotlinx.serialization.json` while keeping the same JSON schema so `metadataProvider` and `isAnime` persist across both Android and JVM tests.
+- **Subtitles, Episode Switching & Non-Anime Playback (`PlayerViewModel.kt`, `PlayerFragment.kt`, `CineSrcSubtitlesService.kt`, `AnimarvleStreamSource.kt`, `TachiyomiAnimeSource.kt`, `DerivedUi.kt`, `StreamResolver.kt`):**
+  - Fixed subtitle loading, CineSrc track parsing, MediaItem subtitle attachment, thumbnail/preview VTT filtering, and portrait vs. landscape subtitle sizing/positioning consistency across orientation changes.
+  - Prevented `KEY_DEFAULT_DUB` from forcing anime `Audio.DUB` requests or triggering `"Dub unavailable — Play SUB"` prompts on non-anime movies and TV shows.
+  - Fixed episode switching (`Ep 8/9/10`) hangs with bounded resolver I/O timeouts (`withBoundedIo`), `DUB → SUB` fallback recovery, and language-unfiltered worker retries for adult anime SUB streams.
+- **Persistent Details Error Recovery (`DetailsFragment.kt`, `fragment_details.xml`, `strings.xml`):**
+  - Added `errorStateContainer` with Retry (`viewModel.load()`) and Back actions when details loading fails so child navigation never leaves an empty screen.
+- **Direct `bcdn` Cluster Playback Preservation (`ChromeFingerprintInterceptor.kt`):**
+  - Added `isDirectOnlyPlaybackHost` (`hakunaymatata.com`/subdomains, `bcdn.*`, `acdn.*`, `vcdn.*`, `fcdn.*`, `watch32.*`, excluding `filmboom` and `bcdnxw.*`) to preserve `okhttp/4.12.0`, avoid injecting `Referer`, `Origin`, or Chrome client-hint headers, and skip `/proxy/` HTTP 403 retry; preserved explicit non-Chrome `User-Agent` headers on general hosts while keeping 403 worker recovery for eligible hosts.
+- **Saved-Stream Recovery, Direct HentaiNi Fallback & Edge Worker Hardening (`PlayerViewModel.kt`, `AnimarvleStreamSource.kt`, `serverless-worker/worker.js`):**
+  - Fixed `PlayerViewModel.onPlaybackFailed` so failing on `"saved"`, an empty placeholder episode URL, or an uncached `activeSource` triggers `loadAndResolve(resumeAt)` while preserving resume position.
+  - Added direct on-device `resolveHentaiNiDirect` (`admin.hentaini.com`) matching `title`, `title_english`, `title_romaji`, and `title_japanese`, plus `yesterdaymail.com`/`hentaini.com` playback headers (`Referer`, `Origin`) in `AnimarvleStreamSource.kt`.
+  - Updated `serverless-worker/worker.js` `ALLOWED_STREAM_DOMAINS` (`gdvid.info`, `fetch.nexabloom.top`), SSRF protection, HMAC-SHA256 `PROXY_SECRET` URL signing, and HentaiNi multi-title matching + `5000ms` fetch timeout.
+- **Tests:** Added `MetadataIdentityTest.kt`, `MetadataRepositoryTmdbLookupTest.kt`, `AnimarvleStreamSourceTest.kt`, `HistoryRepositoryTest.kt`, and `PlayerViewModelRecoveryTest.kt`; expanded `MyListRepositoryTest.kt`, `GoogleDriveSyncRepositoryTest.kt`, and `ChromeFingerprintInterceptorTest.kt`.
+
 ## [0.1.5] - 2026-11-28
 
 ### Miru Scraper Port, Chrome 133 403 Bypass & Multi-Audio Download Fixes

@@ -25,6 +25,8 @@ data class Media(
     val seasonNumber: Int? = null,
     val mediaUrl: String? = null,
     val audio: String? = null,
+    val isTmdb: Boolean? = null,
+    val isAnime: Boolean? = null,
 )
 
 /**
@@ -114,6 +116,8 @@ fun com.animarvle.app.domain.MediaUi.toMedia(explicitType: String? = null): Medi
         tags = tagList,
         mediaType = type,
         originalId = id,
+        isTmdb = isTmdb,
+        isAnime = com.animarvle.app.data.MetadataRepository.isAnimeMedia(this),
     )
 }
 
@@ -122,6 +126,11 @@ fun com.animarvle.app.ui.player.HistoryItem.toMedia(): Media {
     val mins = remainingMs / 60000
     val timeLeftStr = if (mins >= 60) "${mins / 60}h ${mins % 60}m left" else if (mins > 0) "${mins}m left" else null
     val prog = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val inferredProvider = com.animarvle.app.data.MetadataIdentity.inferProvider(metadataProvider, posterUrl, mediaType)
+    val isTmdbMedia = inferredProvider?.let { it == com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB }
+    val classifiedAnime = isAnime
+        ?: (inferredProvider == com.animarvle.app.data.MetadataIdentity.PROVIDER_ANILIST ||
+            mediaType.equals("ANIME", ignoreCase = true))
     return Media(
         id = "${mediaUrl}_$episodeNumber",
         title = title,
@@ -129,7 +138,7 @@ fun com.animarvle.app.ui.player.HistoryItem.toMedia(): Media {
         backdropUrl = posterUrl,
         year = null,
         score = null,
-        tags = listOf(mediaType.uppercase()),
+        tags = listOf(if (classifiedAnime && isTmdbMedia == true) "ANIME" else mediaType.uppercase()),
         progress = prog,
         timeLeft = timeLeftStr,
         mediaType = mediaType,
@@ -138,6 +147,8 @@ fun com.animarvle.app.ui.player.HistoryItem.toMedia(): Media {
         seasonNumber = seasonNumber,
         mediaUrl = mediaUrl,
         audio = audio,
+        isTmdb = isTmdbMedia,
+        isAnime = classifiedAnime,
     )
 }
 

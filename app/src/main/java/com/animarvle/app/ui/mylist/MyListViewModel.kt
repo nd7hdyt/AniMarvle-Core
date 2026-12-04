@@ -33,17 +33,23 @@ class MyListViewModel(application: Application) : AndroidViewModel(application) 
         _searchQuery,
     ) { items, type, status, query ->
         items.filter { item ->
-            val isAnime = item.posterUrl?.contains("anilist", ignoreCase = true) == true ||
-                item.format?.contains("ANIME", ignoreCase = true) == true ||
-                item.format in listOf("ONA", "OVA", "TV_SHORT", "SPECIAL")
+            val resolvedProvider = item.resolvedProvider
+            val isAnime = item.isAnime ?: (
+                resolvedProvider == com.animarvle.app.data.MetadataIdentity.PROVIDER_ANILIST ||
+                    item.format?.contains("ANIME", ignoreCase = true) == true ||
+                    com.animarvle.app.ui.player.HistoryRepository.isAnimeTitle(item.title) ||
+                    (resolvedProvider == null &&
+                        item.mediaType.equals("ANIME", ignoreCase = true) &&
+                        !item.format.equals("MOVIE", ignoreCase = true) &&
+                        !item.format.equals("TV", ignoreCase = true))
+                )
 
+            val kind = item.resolvedKind ?: item.format
             val matchesType = when (type) {
-                "Movies" -> !isAnime && (item.format?.contains("MOVIE", ignoreCase = true) == true ||
-                    item.format?.contains("Movie", ignoreCase = true) == true ||
-                    (item.totalEpisodes == 1 && item.format?.contains("TV", ignoreCase = true) != true))
-                "Series" -> !isAnime && (item.format?.equals("TV", ignoreCase = true) == true ||
-                    item.format?.contains("SERIES", ignoreCase = true) == true ||
-                    item.format?.contains("Series", ignoreCase = true) == true)
+                "Movies" -> !isAnime && (kind?.contains("MOVIE", ignoreCase = true) == true ||
+                    (item.totalEpisodes == 1 && kind?.contains("TV", ignoreCase = true) != true))
+                "Series" -> !isAnime && (kind?.equals("TV", ignoreCase = true) == true ||
+                    kind?.contains("SERIES", ignoreCase = true) == true)
                 "Anime" -> isAnime
                 else -> true
             }
@@ -75,6 +81,12 @@ class MyListViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun removeItem(item: MyListItem) {
+        viewModelScope.launch {
+            repository.removeItem(item)
+        }
     }
 
     fun removeItem(mediaId: Long) {

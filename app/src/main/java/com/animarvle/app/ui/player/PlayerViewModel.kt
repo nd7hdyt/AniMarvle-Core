@@ -12,6 +12,7 @@ import com.animarvle.domain.ResolveEvent
 import com.animarvle.domain.SourceMatcher
 import com.animarvle.domain.StreamResolver
 import com.animarvle.sourceapi.Audio
+import com.animarvle.sourceapi.EpisodeOptions
 import com.animarvle.sourceapi.MediaSource
 import com.animarvle.sourceapi.MediaType
 import com.animarvle.sourceapi.ResolvedMedia
@@ -23,8 +24,11 @@ import com.animarvle.sourceapi.Stream
 import com.animarvle.sourceapi.StreamKind
 import com.animarvle.sourceapi.SubtitleTrack
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +71,8 @@ data class PlayerUiState(
     val message: String? = null,
     val error: String? = null,
     val tried: List<String> = emptyList(),
+    val unavailableRequestedAudio: Audio? = null,
+    val availableFallbackAudios: Set<Audio> = emptySet(),
 ) {
     val hasQualitySheet: Boolean get() = quality != null && quality.size > 1
     val subtitlesAvailable: Boolean get() = subtitles.isNotEmpty()
@@ -117,7 +123,12 @@ class PlayerViewModel(
     private val originalLanguage: String? = null,
     private val isAdultParam: Boolean? = null,
     private val isHentaiParam: Boolean = false,
+    private val externalScope: kotlinx.coroutines.CoroutineScope? = null,
+    private val mainDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.Main,
 ) : ViewModel() {
+
+    private val vmScope: kotlinx.coroutines.CoroutineScope
+        get() = externalScope ?: viewModelScope
 
     private var currentSeasonNumber: Int = initialSeasonNumber
     private val sourceMediaCache = mutableMapOf<Long, SourceMedia>()
@@ -130,6 +141,23 @@ class PlayerViewModel(
     private var isManualServerSelection: Boolean = false
     private val attemptedSourceIds = mutableSetOf<Long>()
     private val failedPlaybackServers = mutableSetOf<String>()
+    private val failedSubtitleUrls = mutableSetOf<String>()
+    private var unavailableAudioRequested: Audio? = null
+    private val unavailableAudioAlternatives = mutableSetOf<Audio>()
+    private var savedStreamRejected: Boolean = false
+
+    private fun clearAudioUnavailableTracking() {
+        unavailableAudioRequested = null
+        unavailableAudioAlternatives.clear()
+        failedSubtitleUrls.clear()
+        _state.update {
+            if (it.unavailableRequestedAudio != null || it.availableFallbackAudios.isNotEmpty()) {
+                it.copy(unavailableRequestedAudio = null, availableFallbackAudios = emptySet())
+            } else {
+                it
+            }
+        }
+    }
 
     val isHentai: Boolean
         get() = isHentaiParam ||
@@ -325,12 +353,14 @@ class PlayerViewModel(
 
     private val initialServerInfo = buildServerOptions(activeSource, emptyList())
 
+    private val effectiveInitialAudio: Audio = if (isAnime) initialAudio else Audio.SUB
+
     private val _state = MutableStateFlow(
         PlayerUiState(
             title = mediaTitle,
             phase = PlayerPhase.RESOLVING,
-            audio = initialAudio,
-            audioLanguage = if (initialAudio == Audio.DUB) "English" else defaultOriginalLanguage,
+            audio = effectiveInitialAudio,
+            audioLanguage = if (effectiveInitialAudio == Audio.DUB) "English" else defaultOriginalLanguage,
             audioTabs = DerivedUi.AudioTabs(subEnabled = true, dubEnabled = true, hidden = false),
             servers = initialServerInfo.first,
             selectedServer = initialServerInfo.second,
@@ -351,7 +381,7 @@ class PlayerViewModel(
     val availableAudioOptions: StateFlow<List<ResolvedAudioOption>> = _availableAudioOptions.asStateFlow()
 
     private val _selectedLanguageCode = MutableStateFlow(
-        if (initialAudio == Audio.DUB) "en"
+        if (effectiveInitialAudio == Audio.DUB) "en"
         else if (isDonghua) "zh"
         else if (isAnime) "ja"
         else (SpokenLanguage.fromRawTag(originalLanguage)?.code ?: "en")
@@ -437,6 +467,8 @@ class PlayerViewModel(
         if (index !in _state.value.episodes.indices) return
         if (index == _state.value.currentEpisodeIndex && _state.value.phase == PlayerPhase.READY) return
         failedPlaybackServers.clear()
+        failedSubtitleUrls.clear()
+        clearAudioUnavailableTracking()
         _state.update { it.copy(currentEpisodeIndex = index) }
         if (!isOffline) {
             attemptedSourceIds.clear()
@@ -468,6 +500,8 @@ class PlayerViewModel(
     fun selectSeason(seasonNumber: Int, targetEpisode: Int = 1) {
         if (_state.value.seasonNumber == seasonNumber && _state.value.episodes.isNotEmpty()) return
         failedPlaybackServers.clear()
+        failedSubtitleUrls.clear()
+        clearAudioUnavailableTracking()
         currentSeasonNumber = seasonNumber
         _state.update {
             it.copy(
@@ -495,7 +529,8 @@ class PlayerViewModel(
 
         val initialLang = preferredLangCode
             ?: _selectedLanguageCode.value.takeIf { code -> allEpisodeServers.any { it.languageCode == code } }
-            ?: allEpisodeServers.firstOrNull()?.languageCode
+            ?: allEpisodeServers.firstOrNull { !isAnime || _state.value.audio != Audio.DUB || it.audioCategory == Audio.DUB }?.languageCode
+            ?: if (isAnime && _state.value.audio == Audio.DUB) "en" else allEpisodeServers.firstOrNull()?.languageCode
             ?: getDefaultMediaLanguage().code
 
         _selectedLanguageCode.value = initialLang
@@ -836,6 +871,8 @@ class PlayerViewModel(
         if (isOffline) return
         if (key == _state.value.selectedServer && _state.value.phase == PlayerPhase.READY) return
         failedPlaybackServers.clear()
+        failedSubtitleUrls.clear()
+        clearAudioUnavailableTracking()
         isManualServerSelection = true
 
         val (targetSourceId, targetHosterKey) = parseServerKey(key)
@@ -845,11 +882,30 @@ class PlayerViewModel(
         }
         selectedHosterKey = targetHosterKey
 
+        val matchedServerMeta = allEpisodeServers.firstOrNull {
+            it.serverKey == key || (targetHosterKey != null && cleanServerKey(it.serverKey) == targetHosterKey)
+        }
+        val inferredAudio = if (isAnime && matchedServerMeta?.audioCategory != null) {
+            matchedServerMeta.audioCategory
+        } else {
+            _state.value.audio
+        }
+        val inferredLangCode = if (isAnime && matchedServerMeta != null) {
+            matchedServerMeta.languageCode
+        } else {
+            _selectedLanguageCode.value
+        }
+        if (inferredLangCode != _selectedLanguageCode.value) {
+            _selectedLanguageCode.value = inferredLangCode
+        }
+
         val currentSrc = activeSource
         _state.update {
             it.copy(
                 selectedServer = key,
                 sourceName = currentSrc?.name ?: it.sourceName,
+                audio = inferredAudio,
+                audioLanguage = matchedServerMeta?.languageName ?: it.audioLanguage,
             )
         }
         updateServerModalItems()
@@ -867,6 +923,7 @@ class PlayerViewModel(
         attemptedSourceIds.clear()
         sourceMediaCache.clear()
         isManualServerSelection = false
+        clearAudioUnavailableTracking()
         loadAndResolve(resumeAt = resumeAtMs)
     }
 
@@ -905,6 +962,7 @@ class PlayerViewModel(
                 attemptedSourceIds.clear()
                 sourceMediaCache.clear()
                 isManualServerSelection = false
+                clearAudioUnavailableTracking()
                 loadAndResolve(resumeAt = resumeAtMs)
             }
             return
@@ -941,6 +999,7 @@ class PlayerViewModel(
         }
 
         selectedHosterKey = null
+        clearAudioUnavailableTracking()
         loadAndResolve(resumeAt = resumeAtMs)
     }
 
@@ -953,6 +1012,8 @@ class PlayerViewModel(
         isManualServerSelection = true
         attemptedSourceIds.clear()
         failedPlaybackServers.clear()
+        failedSubtitleUrls.clear()
+        clearAudioUnavailableTracking()
         val currentSrc = activeSource
         _state.update {
             it.copy(
@@ -968,6 +1029,7 @@ class PlayerViewModel(
         currentCustomQuery = trimmed
         selectedSourceId?.let { sourceMediaCache.remove(it) }
         attemptedSourceIds.clear()
+        clearAudioUnavailableTracking()
         loadAndResolve()
     }
 
@@ -976,6 +1038,7 @@ class PlayerViewModel(
         attemptedSourceIds.clear()
         failedPlaybackServers.clear()
         isManualServerSelection = false
+        clearAudioUnavailableTracking()
         loadAndResolve()
     }
 
@@ -1033,15 +1096,12 @@ class PlayerViewModel(
                 }
             } else if (_state.value.audio == Audio.DUB) {
                 unattempted.firstOrNull {
-                    it.capabilities.dub ||
+                    (it.capabilities.dub && it !is TachiyomiAnimeSource) ||
                         it.name.contains("dub", ignoreCase = true) ||
                         it.name.contains("anikoto", ignoreCase = true) ||
                         it.name.contains("animekai", ignoreCase = true) ||
-                        it.name.contains("wco", ignoreCase = true) ||
-                        it.name.contains("zoro", ignoreCase = true) ||
-                        it.name.contains("hianime", ignoreCase = true) ||
-                        it.name.contains("gogo", ignoreCase = true)
-                } ?: unattempted.firstOrNull()
+                        it.name.contains("wco", ignoreCase = true)
+                } ?: if (unavailableAudioAlternatives.isNotEmpty()) null else unattempted.firstOrNull()
             } else {
                 unattempted.firstOrNull()
             }
@@ -1055,13 +1115,38 @@ class PlayerViewModel(
         }
 
         val serverInfo = buildServerOptions(failedSource, emptyList())
+        val (fallbackSet, fallbackMsg) = audioUnavailableFallback()
+        val finalErrorMsg = fallbackMsg ?: cleanMsg
         _state.update {
             it.copy(
                 phase = PlayerPhase.FAILED,
-                error = cleanMsg,
+                error = finalErrorMsg,
                 servers = serverInfo.first,
                 selectedServer = serverInfo.second,
+                unavailableRequestedAudio = if (fallbackSet.isNotEmpty()) unavailableAudioRequested else null,
+                availableFallbackAudios = fallbackSet,
             )
+        }
+    }
+
+    private fun audioUnavailableFallback(): Pair<Set<Audio>, String?> {
+        if (!isAnime || unavailableAudioRequested != _state.value.audio) {
+            return emptySet<Audio>() to null
+        }
+        val fallbackSet = unavailableAudioAlternatives.filter { it != _state.value.audio }.toSet()
+        if (fallbackSet.isEmpty()) return emptySet<Audio>() to null
+        val missingLabel = if (_state.value.audio == Audio.DUB) "Dub" else "Sub"
+        val altLabels = fallbackSet.joinToString("/") { it.name }
+        return fallbackSet to "$missingLabel unavailable — $altLabels is available below"
+    }
+
+    private suspend fun <T> withBoundedIo(timeoutMs: Long, block: suspend () -> T): T? {
+        val guardJob = SupervisorJob(kotlinx.coroutines.currentCoroutineContext()[Job])
+        val deferred = CoroutineScope(Dispatchers.IO + guardJob).async { block() }
+        return try {
+            withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } finally {
+            guardJob.cancel()
         }
     }
 
@@ -1069,7 +1154,7 @@ class PlayerViewModel(
         pendingResumeAtMs = resumeAt
         failedPlaybackServers.clear()
         job?.cancel()
-        job = viewModelScope.launch {
+        job = vmScope.launch {
             if (sources.isEmpty()) {
                 _state.update {
                     it.copy(
@@ -1081,11 +1166,14 @@ class PlayerViewModel(
             }
 
             val source = activeSource ?: run {
+                val (fallbackSet, fallbackMsg) = audioUnavailableFallback()
                 _state.update {
                     it.copy(
                         phase = PlayerPhase.FAILED,
-                        error = "All servers for this episode are currently unavailable.",
+                        error = fallbackMsg ?: "All servers for this episode are currently unavailable.",
                         servers = buildServerOptions(null, emptyList()).first,
+                        unavailableRequestedAudio = if (fallbackSet.isNotEmpty()) unavailableAudioRequested else null,
+                        availableFallbackAudios = fallbackSet,
                     )
                 }
                 return@launch
@@ -1114,10 +1202,8 @@ class PlayerViewModel(
             } ?: baseQuery
 
             val targetMedia: SourceMedia? = sourceMediaCache[source.id] ?: run {
-                val match = withContext(Dispatchers.IO) {
-                    withTimeoutOrNull(5000L) {
-                        matcher.match(queryToUse, listOf(source))
-                    }
+                val match = withBoundedIo(5000L) {
+                    matcher.match(queryToUse, listOf(source))
                 }
                 val matched = (match as? MatchResult.Matched)?.media
                 if (matched != null) {
@@ -1137,7 +1223,11 @@ class PlayerViewModel(
 
             _state.update { it.copy(matchedTitle = targetMedia.title) }
 
-            val activeLangCode = _selectedLanguageCode.value
+            val activeLangCode = if (isAnime && _state.value.audio == Audio.DUB && (_selectedLanguageCode.value == "ja" || _selectedLanguageCode.value == "zh")) {
+                "en"
+            } else {
+                _selectedLanguageCode.value
+            }
             val enrichedExtra = targetMedia.extra.toMutableMap().apply {
                 if (currentSeasonNumber > 1 || !containsKey("season")) {
                     put("season", currentSeasonNumber.toString())
@@ -1174,10 +1264,8 @@ class PlayerViewModel(
                 episodeCount = effectiveEpCount ?: targetMedia.episodeCount,
                 extra = enrichedExtra,
             )
-            val fetchedEpisodesResult = withContext(Dispatchers.IO) {
-                withTimeoutOrNull(10000L) {
-                    runCatching { source.episodes(mediaWithSeason) }
-                }
+            val fetchedEpisodesResult = withBoundedIo(10000L) {
+                runCatching { source.episodes(mediaWithSeason) }
             }
             if (!isActive) return@launch
             val err = fetchedEpisodesResult?.exceptionOrNull()
@@ -1287,16 +1375,25 @@ class PlayerViewModel(
                     ),
                 )
 
-            val options = withContext(Dispatchers.IO) {
-                withTimeoutOrNull(10000L) {
-                    runCatching { resolver.options(source, currentEp) }.getOrNull()
-                }
+            val optionsAttempt = withBoundedIo(10000L) {
+                runCatching { resolver.options(source, currentEp) }
             }
             if (!isActive) return@launch
+            if (optionsAttempt == null) {
+                handleSourceFailure(source, Exception("Timed out loading streams from ${source.name}"))
+                return@launch
+            }
+            val optionsErr = optionsAttempt.exceptionOrNull()
+            if (optionsErr is CancellationException) throw optionsErr
+            val options = optionsAttempt.getOrNull()
+            if (options == null) {
+                handleSourceFailure(source, optionsErr ?: Exception("No streams available on ${source.name}"))
+                return@launch
+            }
 
-            val hosters = options?.byAudio?.get(_state.value.audio).orEmpty()
+            val hosters = options.byAudio[_state.value.audio].orEmpty()
             val (updatedServers, updatedSelected) = buildServerOptions(source, hosters)
-            val tabs = if (options != null) DerivedUi.audioTabs(options) else null
+            val tabs = DerivedUi.audioTabs(options)
 
             _state.update {
                 it.copy(
@@ -1307,7 +1404,7 @@ class PlayerViewModel(
             }
 
             val serverStreamItems = mutableListOf<ServerStreamItem>()
-            if (options != null && options.byAudio.isNotEmpty()) {
+            if (options.byAudio.isNotEmpty()) {
                 val addedKeys = mutableSetOf<String>()
                 options.byAudio.forEach { (audioCat, hList) ->
                     hList.forEach { h ->
@@ -1354,7 +1451,7 @@ class PlayerViewModel(
             }
 
             fetchExternalSubtitles(currentEp.number.toInt())
-            resolveChain(source, currentEp, afterServer = null, resumeAt = resumeAt)
+            resolveChain(source, currentEp, afterServer = null, resumeAt = resumeAt, preloadedOptions = options)
         }
     }
 
@@ -1373,7 +1470,13 @@ class PlayerViewModel(
         else -> raw
     }
 
-    private suspend fun resolveChain(source: MediaSource, episode: SourceEpisode, afterServer: String?, resumeAt: Long) {
+    private suspend fun resolveChain(
+        source: MediaSource,
+        episode: SourceEpisode,
+        afterServer: String?,
+        resumeAt: Long,
+        preloadedOptions: EpisodeOptions? = null,
+    ) {
         val cleanAfter = cleanServerKey(afterServer)
         val rawServerKey = selectedHosterKey ?: _state.value.selectedServer
         val cleanServerKey = if (cleanAfter != null) null else cleanServerKey(rawServerKey)
@@ -1389,6 +1492,7 @@ class PlayerViewModel(
                 startAfterServer = cleanAfter,
                 failedServers = failedPlaybackServers,
                 resumedAtMs = resumeAt,
+                preloadedOptions = preloadedOptions,
             ).collect { event ->
                 when (event) {
                     is ResolveEvent.Resolved -> onResolved(event)
@@ -1398,7 +1502,11 @@ class PlayerViewModel(
                         )
                     }
 
-                    is ResolveEvent.AudioUnavailable -> handleSourceFailure(source, Exception(event.message))
+                    is ResolveEvent.AudioUnavailable -> {
+                        unavailableAudioRequested = event.requested
+                        unavailableAudioAlternatives.addAll(event.available)
+                        handleSourceFailure(source, Exception(event.message))
+                    }
                     is ResolveEvent.AllServersFailed -> handleSourceFailure(source, Exception(event.cause ?: "Stream unavailable"))
                 }
             }
@@ -1434,6 +1542,9 @@ class PlayerViewModel(
                 ?: DerivedUi.AUTO_ID
         }
 
+        unavailableAudioRequested = null
+        unavailableAudioAlternatives.clear()
+        failedSubtitleUrls.clear()
         _state.update {
             it.copy(
                 phase = PlayerPhase.READY,
@@ -1443,6 +1554,8 @@ class PlayerViewModel(
                 quality = qualityList,
                 selectedQualityId = chosenQuality,
                 error = null,
+                unavailableRequestedAudio = null,
+                availableFallbackAudios = emptySet(),
             )
         }
         updateServerModalItems()
@@ -1476,8 +1589,25 @@ class PlayerViewModel(
     }
 
     fun selectSubtitle(track: SubtitleTrack?) {
+        if (track != null) {
+            failedSubtitleUrls.remove(track.url)
+        }
         _state.update { it.copy(selectedSubtitle = track) }
         _commands.trySend(PlayerCommand.SetSubtitle(track))
+    }
+
+    fun onSubtitleLoadFailed(failedUrl: String) {
+        val active = _state.value.selectedSubtitle ?: return
+        val matchesActive = active.url == failedUrl ||
+            failedUrl.endsWith(active.url) ||
+            active.url.endsWith(failedUrl)
+        if (!matchesActive) return
+        if (!failedSubtitleUrls.add(active.url)) return
+
+        val remaining = _state.value.subtitles.filter { it.url !in failedSubtitleUrls }
+        val fallback = DerivedUi.pickSubtitle(remaining, active.language)
+        _state.update { it.copy(selectedSubtitle = fallback) }
+        _commands.trySend(PlayerCommand.SetSubtitle(fallback))
     }
 
     fun currentStreams(): List<Stream> {
@@ -1491,12 +1621,20 @@ class PlayerViewModel(
         val novel = externalSubs.filter { it.url !in existingUrls }
         if (novel.isEmpty()) return
         val combined = current + novel
+        var newlySelectedForPlayer: SubtitleTrack? = null
         _state.update {
+            newlySelectedForPlayer = null
             val currentSelected = it.selectedSubtitle
             val nextSelected = currentSelected ?: DerivedUi.pickSubtitle(combined, DEFAULT_SUBTITLE_LANGUAGE)
+            if (currentSelected == null && nextSelected != null && it.phase == PlayerPhase.READY) {
+                newlySelectedForPlayer = nextSelected
+            }
             it.copy(subtitles = combined, selectedSubtitle = nextSelected)
         }
         resolved = resolved?.copy(subtitles = combined)
+        newlySelectedForPlayer?.let { track ->
+            _commands.trySend(PlayerCommand.SetSubtitle(track))
+        }
     }
 
     private var externalSubtitlesJob: Job? = null
@@ -1512,7 +1650,7 @@ class PlayerViewModel(
         val isMovie = isMovieParam ?: (metaQuery.type == MediaType.MOVIE)
         val seasonNum = currentSeasonNumber
 
-        externalSubtitlesJob = viewModelScope.launch(Dispatchers.IO) {
+        externalSubtitlesJob = vmScope.launch(Dispatchers.IO) {
             val tmdbId = rawTmdbId ?: runCatching {
                 metadata?.tmdbSearch(mediaTitle)?.firstOrNull()?.id
             }.getOrNull()
@@ -1527,7 +1665,7 @@ class PlayerViewModel(
                         episode = episodeNum,
                     )
                     if (subs.isNotEmpty()) {
-                        withContext(Dispatchers.Main) {
+                        withContext(mainDispatcher) {
                             mergeSubtitles(subs)
                         }
                     }
@@ -1554,11 +1692,23 @@ class PlayerViewModel(
         if (!deadServer.isNullOrBlank()) {
             failedPlaybackServers.add(deadServer)
         }
+        val src = activeSource
+        val ep = _state.value.currentEpisode
+        val needsFullSourceReload = deadServer == "saved" ||
+            ep == null ||
+            ep.url.isBlank() ||
+            (src != null && sourceMediaCache[src.id] == null)
+        if (needsFullSourceReload) {
+            savedStreamRejected = true
+            attemptedSourceIds.clear()
+            val resumePos = if (positionMs > 0L) positionMs else pendingResumeAtMs
+            loadAndResolve(resumeAt = resumePos)
+            return
+        }
         job?.cancel()
-        job = viewModelScope.launch {
+        job = vmScope.launch {
             _state.update { it.copy(phase = PlayerPhase.RESOLVING, error = null) }
-            val src = activeSource ?: return@launch
-            val ep = _state.value.currentEpisode ?: return@launch
+            if (src == null) return@launch
             resolveChain(source = src, episode = ep, afterServer = deadServer, resumeAt = positionMs)
         }
     }
@@ -1608,7 +1758,7 @@ class PlayerViewModel(
         val targetResumePos = if (resumeAtMs > 0L) resumeAtMs else saved.positionMs
         pendingResumeAtMs = targetResumePos
         job?.cancel()
-        job = viewModelScope.launch {
+        job = vmScope.launch {
             _state.update {
                 it.copy(
                     phase = PlayerPhase.RESOLVING,
@@ -1653,6 +1803,7 @@ class PlayerViewModel(
                         headers = sanitizedHeaders,
                     )
                 )
+                fetchExternalSubtitles(saved.episodeNumber)
             } else if (isActive) {
                 _state.update { it.copy(message = null) }
                 loadAndResolve(resumeAt = pendingResumeAtMs)
@@ -1719,7 +1870,7 @@ class PlayerViewModel(
 
     private fun enrichEpisodesAsync() {
         val repo = metadata ?: return
-        viewModelScope.launch {
+        vmScope.launch {
             runCatching {
                 val isTmdb = metaQuery.metaId.startsWith("tmdb:")
                 val metaId = metaQuery.metaId.substringAfter(":").toLongOrNull() ?: 0L
@@ -1768,7 +1919,7 @@ class PlayerViewModel(
 
     private fun fetchSeasonsAsync() {
         val repo = metadata ?: return
-        viewModelScope.launch {
+        vmScope.launch {
             runCatching {
                 val isTmdb = metaQuery.metaId.startsWith("tmdb:")
                 val metaId = metaQuery.metaId.substringAfter(":").toLongOrNull() ?: 0L

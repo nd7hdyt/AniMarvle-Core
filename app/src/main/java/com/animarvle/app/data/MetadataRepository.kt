@@ -349,57 +349,123 @@ class MetadataRepository(
         return if (!isAdultProvider()) simklResults.filterNot(::isAdultMedia) else simklResults
     }
 
-    suspend fun details(id: Long, preferTmdb: Boolean = false, mediaType: String? = null): MediaUi? {
-        customMediaCache[id]?.let { return it }
-        val isTv = mediaType?.equals("tv", ignoreCase = true) == true || mediaType?.equals("series", ignoreCase = true) == true
-        val isMovie = mediaType?.equals("movie", ignoreCase = true) == true
+    suspend fun details(id: Long, preferTmdb: Boolean = false, mediaType: String? = null): MediaUi? =
+        detailsByIdentity(id = id, preferTmdb = preferTmdb, mediaType = mediaType)
 
-        if (preferTmdb) {
-            val tmdbResult = runCatching {
-                if (isTv) {
-                    val tv = tmdb.tvDetails(id)?.let(TmdbMapper::toMediaUi)
-                    if (tv != null) return@runCatching tv
-                    tmdb.movieDetails(id)?.let(TmdbMapper::toMediaUi)
-                } else if (isMovie) {
-                    val movie = tmdb.movieDetails(id)?.let(TmdbMapper::toMediaUi)
-                    if (movie != null) return@runCatching movie
+    suspend fun detailsByIdentity(
+        id: Long,
+        metadataProvider: String? = null,
+        preferTmdb: Boolean = false,
+        mediaType: String? = null,
+        providerAmbiguous: Boolean = false,
+        expectedTitle: String? = null,
+        expectedYear: Int? = null,
+    ): MediaUi? {
+        customMediaCache[id]?.let { cached ->
+            if (expectedTitle.isNullOrBlank() || matchesExpected(cached, expectedTitle, expectedYear)) {
+                return cached
+            }
+        }
+        val explicitProvider = MetadataIdentity.normalizeProvider(metadataProvider)
+        if (providerAmbiguous && explicitProvider == null) {
+            if (expectedTitle.isNullOrBlank()) return null
+            return resolveAmbiguousDetails(id, mediaType, expectedTitle, expectedYear)
+        }
+        val useTmdb = when (explicitProvider) {
+            MetadataIdentity.PROVIDER_TMDB -> true
+            MetadataIdentity.PROVIDER_ANILIST -> false
+            else -> preferTmdb
+        }
+        if (useTmdb) {
+            return fetchTmdbDetails(
+                id = id,
+                mediaType = mediaType,
+                expectedTitle = expectedTitle,
+                expectedYear = expectedYear,
+                strictExpected = providerAmbiguous,
+            )
+        }
+        return fetchAniListDetails(id, expectedTitle, expectedYear)
+    }
+
+    private suspend fun fetchTmdbDetails(
+        id: Long,
+        mediaType: String?,
+        expectedTitle: String?,
+        expectedYear: Int?,
+        strictExpected: Boolean,
+    ): MediaUi? {
+        val kind = MetadataIdentity.inferKind(mediaType, null)
+        val isTv = kind == MetadataIdentity.TYPE_TV
+        val isMovie = kind == MetadataIdentity.TYPE_MOVIE
+
+        val tmdbResult = runCatching {
+            if (isTv || isMovie) {
+                val primary = if (isTv) {
                     tmdb.tvDetails(id)?.let(TmdbMapper::toMediaUi)
                 } else {
-                    val rawMovie = tmdb.movieDetails(id)
-                    val rawTv = tmdb.tvDetails(id)
-                    if (rawTv != null && rawMovie != null) {
-                        val tvPop = rawTv.popularity ?: 0.0
-                        val moviePop = rawMovie.popularity ?: 0.0
-                        if (tvPop >= moviePop) TmdbMapper.toMediaUi(rawTv) else TmdbMapper.toMediaUi(rawMovie)
-                    } else if (rawMovie != null) {
-                        TmdbMapper.toMediaUi(rawMovie)
-                    } else if (rawTv != null) {
-                        TmdbMapper.toMediaUi(rawTv)
-                    } else null
+                    tmdb.movieDetails(id)?.let(TmdbMapper::toMediaUi)
                 }
-            }.getOrNull()
+                if (primary != null && (expectedTitle.isNullOrBlank() || matchesExpected(primary, expectedTitle, expectedYear))) {
+                    return@runCatching primary
+                }
+                if (!expectedTitle.isNullOrBlank()) {
+                    val secondary = if (isTv) {
+                        tmdb.movieDetails(id)?.let(TmdbMapper::toMediaUi)
+                    } else {
+                        tmdb.tvDetails(id)?.let(TmdbMapper::toMediaUi)
+                    }
+                    if (secondary != null && matchesExpected(secondary, expectedTitle, expectedYear)) {
+                        return@runCatching secondary
+                    }
+                }
+                if (!strictExpected) primary else null
+            } else {
+                val rawMovie = tmdb.movieDetails(id)
+                val rawTv = tmdb.tvDetails(id)
+                val movieUi = rawMovie?.let(TmdbMapper::toMediaUi)
+                val tvUi = rawTv?.let(TmdbMapper::toMediaUi)
+                if (!expectedTitle.isNullOrBlank()) {
+                    val tvMatches = tvUi != null && matchesExpected(tvUi, expectedTitle, expectedYear)
+                    val movieMatches = movieUi != null && matchesExpected(movieUi, expectedTitle, expectedYear)
+                    if (tvMatches && !movieMatches) return@runCatching tvUi
+                    if (movieMatches && !tvMatches) return@runCatching movieUi
+                    if (!tvMatches && !movieMatches && strictExpected) return@runCatching null
+                }
+                if (tvUi != null && movieUi != null) {
+                    val tvPop = rawTv.popularity ?: 0.0
+                    val moviePop = rawMovie.popularity ?: 0.0
+                    if (tvPop >= moviePop) tvUi else movieUi
+                } else {
+                    movieUi ?: tvUi
+                }
+            }
+        }.getOrNull()
 
-            if (tmdbResult != null) return tmdbResult
+        if (tmdbResult != null) return tmdbResult
 
-            // Fallback to Simkl details if TMDB fails or is unavailable
-            val simklResult = runCatching { simkl.fetchDetails(id, isTv = isTv) }.getOrNull()
-            if (simklResult != null) return simklResult
-
-            return null
+        val simklResult = runCatching { simkl.fetchDetails(id, isTv = isTv) }.getOrNull()
+        if (simklResult != null && (expectedTitle.isNullOrBlank() || matchesExpected(simklResult, expectedTitle, expectedYear))) {
+            return simklResult
         }
+        return null
+    }
 
+    private suspend fun fetchAniListDetails(
+        id: Long,
+        expectedTitle: String?,
+        expectedYear: Int?,
+    ): MediaUi? {
         val anilist = runCatching { api.details(id)?.let(AniListMapper::toMediaUi) }.getOrNull()
         if (anilist != null) {
-            // For continuous long-running anime (One Piece, Naruto, Bleach, Detective Conan, etc.)
-            // where AniList only has 1 single continuous entry, enrich seasons from TMDB TV!
             if (anilist.seasons.size <= 1 && (anilist.episodes == null || anilist.episodes!! > 24)) {
                 val tmdbSeasons = runCatching {
                     val aniZip = AniZipHelper.getMappings(http, anilist.id.toInt())
                     val tmdbTvId = aniZip?.tmdbId ?: run {
                         val results = tmdb.searchMulti(anilist.title)
-                        val jaMatch = results.firstOrNull { 
-                            (it.mediaType == "tv" || it.numberOfEpisodes != null) && 
-                            (it.originalLanguage.equals("ja", ignoreCase = true) || it.originalLanguage.isNullOrBlank()) 
+                        val jaMatch = results.firstOrNull {
+                            (it.mediaType == "tv" || it.numberOfEpisodes != null) &&
+                                (it.originalLanguage.equals("ja", ignoreCase = true) || it.originalLanguage.isNullOrBlank())
                         }
                         jaMatch?.id ?: results.firstOrNull { it.mediaType == "tv" || it.numberOfEpisodes != null }?.id
                     }
@@ -438,12 +504,58 @@ class MetadataRepository(
         }
 
         val malMedia = runCatching { mal.details(id) }.getOrNull()
-        if (malMedia != null) return malMedia
+        if (malMedia != null && (expectedTitle.isNullOrBlank() || matchesExpected(malMedia, expectedTitle, expectedYear))) {
+            return malMedia
+        }
 
         val simklMedia = runCatching { simkl.fetchDetails(id, isTv = false) }.getOrNull()
-        if (simklMedia != null) return simklMedia
+        if (simklMedia != null && (expectedTitle.isNullOrBlank() || matchesExpected(simklMedia, expectedTitle, expectedYear))) {
+            return simklMedia
+        }
 
         return null
+    }
+
+    private suspend fun resolveAmbiguousDetails(
+        id: Long,
+        mediaTypeHint: String?,
+        expectedTitle: String,
+        expectedYear: Int?,
+    ): MediaUi? = coroutineScope {
+        val aniDeferred = async { fetchAniListDetails(id, expectedTitle, expectedYear) }
+        val tmdbTvDeferred = async { runCatching { tmdb.tvDetails(id)?.let(TmdbMapper::toMediaUi) }.getOrNull() }
+        val tmdbMovieDeferred = async { runCatching { tmdb.movieDetails(id)?.let(TmdbMapper::toMediaUi) }.getOrNull() }
+
+        val kindHint = MetadataIdentity.inferKind(mediaTypeHint, null)
+        val candidates = buildList {
+            if (kindHint == MetadataIdentity.TYPE_MOVIE) {
+                tmdbMovieDeferred.await()?.let { add(it) }
+                aniDeferred.await()?.let { add(it) }
+                tmdbTvDeferred.await()?.let { add(it) }
+            } else {
+                aniDeferred.await()?.let { add(it) }
+                tmdbTvDeferred.await()?.let { add(it) }
+                tmdbMovieDeferred.await()?.let { add(it) }
+            }
+        }
+        candidates.firstOrNull { matchesExpected(it, expectedTitle, expectedYear) }
+    }
+
+    private fun matchesExpected(
+        candidate: MediaUi,
+        expectedTitle: String?,
+        expectedYear: Int?,
+    ): Boolean {
+        if (expectedTitle.isNullOrBlank()) return true
+        val titleMatches = isTitleMatch(expectedTitle, candidate.title) ||
+            isTitleMatch(expectedTitle, candidate.romajiTitle) ||
+            isTitleMatch(expectedTitle, candidate.nativeTitle) ||
+            candidate.synonyms.any { isTitleMatch(expectedTitle, it) }
+        if (!titleMatches) return false
+        if (expectedYear != null && expectedYear > 0 && candidate.year != null && candidate.year > 0) {
+            if (kotlin.math.abs(candidate.year - expectedYear) > 1) return false
+        }
+        return true
     }
 
     /** "More like this" (PROMPT §7.6). AniList or TMDB recommendations, rated best-first. */

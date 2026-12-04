@@ -117,15 +117,36 @@ object DerivedUi {
 
     fun idOf(s: Stream): String = "${labelOf(s)}#${s.url}"
 
-    /** ARCH §6: honor the default-language setting; exact match first, then base language. */
-    fun pickSubtitle(tracks: List<SubtitleTrack>, defaultLanguage: String): SubtitleTrack? =
-        tracks.firstOrNull { it.language.equals(defaultLanguage, ignoreCase = true) }
-            ?: tracks.firstOrNull {
-                it.language.substringBefore('-').equals(
-                    defaultLanguage.substringBefore('-'),
-                    ignoreCase = true,
-                )
+    /** ARCH §6: honor the default-language setting; exact match first, then base language, preferring full dialogue. */
+    fun pickSubtitle(tracks: List<SubtitleTrack>, defaultLanguage: String): SubtitleTrack? {
+        val valid = tracks.filterNot { isNonSubtitleTrack(it) }
+        if (valid.isEmpty()) return null
+        val baseDefault = defaultLanguage.substringBefore('-')
+        val exact = valid.filter { it.language.equals(defaultLanguage, ignoreCase = true) }
+        val candidates = exact.ifEmpty {
+            valid.filter {
+                it.language.substringBefore('-').equals(baseDefault, ignoreCase = true) ||
+                    (baseDefault.equals("en", ignoreCase = true) && it.language.startsWith("english", ignoreCase = true))
             }
+        }
+        return candidates.minByOrNull { trackPriority(it) }
+    }
+
+    private fun isNonSubtitleTrack(track: SubtitleTrack): Boolean {
+        val u = track.url.lowercase()
+        val lbl = track.label.trim().lowercase()
+        return u.contains("thumbnails.vtt") || u.contains("/preview/") || lbl == "thumbnails" || lbl == "thumbnail"
+    }
+
+    private fun trackPriority(track: SubtitleTrack): Int {
+        val lbl = track.label.lowercase()
+        val lang = track.language.lowercase()
+        return when {
+            lbl.contains("forced") || lang.contains("forced") -> 2
+            track.isHearingImpaired || lbl.contains("sdh") || lbl.contains("hidi") || lbl.contains("[cc]") -> 1
+            else -> 0
+        }
+    }
 
     /** ARCH §8: progress >= 90 % marks the episode watched. */
     fun isWatched(positionMs: Long, durationMs: Long): Boolean {

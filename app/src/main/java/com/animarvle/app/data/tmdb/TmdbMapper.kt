@@ -108,6 +108,7 @@ object TmdbMapper {
             airingAtEpochSec = epochSec,
             format = format,
             totalEpisodes = null,
+            isTmdb = true,
         )
     }
 }

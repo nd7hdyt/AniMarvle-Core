@@ -2,13 +2,23 @@ package com.animarvle.app.ui.player
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.animarvle.app.data.MetadataIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import java.util.Locale
 
 data class HistoryItem(
@@ -25,6 +35,8 @@ data class HistoryItem(
     val streamUrl: String? = null,
     val streamHeaders: Map<String, String> = emptyMap(),
     val serverName: String? = null,
+    val metadataProvider: String? = null,
+    val isAnime: Boolean? = null,
 ) {
     val progressPercent: Int
         get() = if (durationMs > 0) ((positionMs.toDouble() / durationMs) * 100).toInt() else 0
@@ -45,46 +57,47 @@ class HistoryRepository(context: Context) {
     private fun load() {
         val raw = prefs.getString(KEY_ITEMS, null) ?: return
         runCatching {
-            val arr = JSONArray(raw)
+            val arr = Json.parseToJsonElement(raw) as? JsonArray ?: return
             var modified = false
-            val list = (0 until arr.length()).mapNotNull { i ->
-                val o = arr.getJSONObject(i)
-                val rawMediaType = o.optString("mediaType", "ANIME")
-                val mediaUrl = o.getString("mediaUrl")
-                val title = o.getString("title")
-                val posterUrl = if (o.has("posterUrl") && !o.isNull("posterUrl")) o.getString("posterUrl") else null
-                val durationMs = o.optLong("durationMs", 0L)
-                val sanitizedType = sanitizeMediaType(rawMediaType, title, mediaUrl, durationMs, posterUrl)
+            val list = arr.mapNotNull { element ->
+                val o = element as? JsonObject ?: return@mapNotNull null
+                val rawMediaType = (o["mediaType"] as? JsonPrimitive)?.contentOrNull ?: "ANIME"
+                val mediaUrl = (o["mediaUrl"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                val title = (o["title"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                val posterUrl = (o["posterUrl"] as? JsonPrimitive)?.contentOrNull?.takeUnless { it == "null" }
+                val rawProvider = (o["metadataProvider"] as? JsonPrimitive)?.contentOrNull
+                    ?.takeUnless { it == "null" }
+                    ?.let(MetadataIdentity::normalizeProvider)
+                val isAnimeFlag = (o["isAnime"] as? JsonPrimitive)?.booleanOrNull
+                val durationMs = (o["durationMs"] as? JsonPrimitive)?.longOrNull ?: 0L
+                val sanitizedType = sanitizeMediaType(rawMediaType, title, mediaUrl, durationMs, posterUrl, rawProvider)
                 if (sanitizedType != rawMediaType) {
                     modified = true
                 }
-                val streamUrl = if (o.has("streamUrl") && !o.isNull("streamUrl")) o.getString("streamUrl") else null
-                val serverName = if (o.has("serverName") && !o.isNull("serverName")) o.getString("serverName") else null
+                val streamUrl = (o["streamUrl"] as? JsonPrimitive)?.contentOrNull?.takeUnless { it == "null" }
+                val serverName = (o["serverName"] as? JsonPrimitive)?.contentOrNull?.takeUnless { it == "null" }
                 val streamHeaders = mutableMapOf<String, String>()
-                if (o.has("streamHeaders") && !o.isNull("streamHeaders")) {
-                    val hObj = o.optJSONObject("streamHeaders")
-                    if (hObj != null) {
-                        val it = hObj.keys()
-                        while (it.hasNext()) {
-                            val k = it.next()
-                            streamHeaders[k] = hObj.optString(k, "")
-                        }
-                    }
+                val hObj = o["streamHeaders"] as? JsonObject
+                hObj?.forEach { (k, v) ->
+                    val str = (v as? JsonPrimitive)?.contentOrNull
+                    if (str != null) streamHeaders[k] = str
                 }
                 HistoryItem(
                     mediaUrl = mediaUrl,
                     title = title,
-                    posterUrl = if (o.has("posterUrl") && !o.isNull("posterUrl")) o.getString("posterUrl") else null,
-                    episodeNumber = o.optInt("episodeNumber", 1),
-                    positionMs = o.optLong("positionMs", 0L),
+                    posterUrl = posterUrl,
+                    episodeNumber = (o["episodeNumber"] as? JsonPrimitive)?.intOrNull ?: 1,
+                    positionMs = (o["positionMs"] as? JsonPrimitive)?.longOrNull ?: 0L,
                     durationMs = durationMs,
-                    audio = o.optString("audio", "SUB"),
-                    updatedAtMs = o.optLong("updatedAtMs", System.currentTimeMillis()),
+                    audio = (o["audio"] as? JsonPrimitive)?.contentOrNull ?: "SUB",
+                    updatedAtMs = (o["updatedAtMs"] as? JsonPrimitive)?.longOrNull ?: System.currentTimeMillis(),
                     mediaType = sanitizedType,
-                    seasonNumber = o.optInt("seasonNumber", 1),
+                    seasonNumber = (o["seasonNumber"] as? JsonPrimitive)?.intOrNull ?: 1,
                     streamUrl = streamUrl,
                     streamHeaders = streamHeaders,
                     serverName = serverName,
+                    metadataProvider = rawProvider,
+                    isAnime = isAnimeFlag,
                 )
             }
             // Deduplicate existing entries by title (keep the most recently updated one)
@@ -94,24 +107,7 @@ class HistoryRepository(context: Context) {
             _historyFlow.value = deduplicated
 
             if (modified) {
-                val updatedArr = JSONArray()
-                deduplicated.forEach { item ->
-                    updatedArr.put(
-                        JSONObject().apply {
-                            put("mediaUrl", item.mediaUrl)
-                            put("title", item.title)
-                            put("posterUrl", item.posterUrl ?: JSONObject.NULL)
-                            put("episodeNumber", item.episodeNumber)
-                            put("positionMs", item.positionMs)
-                            put("durationMs", item.durationMs)
-                            put("audio", item.audio)
-                            put("updatedAtMs", item.updatedAtMs)
-                            put("mediaType", item.mediaType)
-                            put("seasonNumber", item.seasonNumber)
-                        },
-                    )
-                }
-                prefs.edit().putString(KEY_ITEMS, updatedArr.toString()).apply()
+                persistList(deduplicated)
             }
         }
     }
@@ -139,13 +135,18 @@ class HistoryRepository(context: Context) {
         streamUrl: String? = null,
         streamHeaders: Map<String, String> = emptyMap(),
         serverName: String? = null,
+        metadataProvider: String? = null,
+        isAnime: Boolean? = null,
     ) = withContext(Dispatchers.IO) {
         if (durationMs <= 0 || positionMs <= 0) return@withContext
-        val sanitizedType = sanitizeMediaType(mediaType, title, mediaUrl, durationMs, posterUrl)
+        val normProvider = MetadataIdentity.normalizeProvider(metadataProvider)
         val current = _historyFlow.value.toMutableList()
         val existing = current.firstOrNull {
             it.mediaUrl == mediaUrl || it.title.trim().equals(title.trim(), ignoreCase = true)
         }
+        val effectiveProvider = normProvider ?: existing?.metadataProvider
+        val effectiveIsAnime = isAnime ?: existing?.isAnime
+        val sanitizedType = sanitizeMediaType(mediaType, title, mediaUrl, durationMs, posterUrl, effectiveProvider)
         val effectiveStreamUrl = streamUrl ?: existing?.streamUrl
         val effectiveHeaders = if (streamHeaders.isNotEmpty()) streamHeaders else (existing?.streamHeaders ?: emptyMap())
         val effectiveServerName = serverName ?: existing?.serverName
@@ -169,61 +170,19 @@ class HistoryRepository(context: Context) {
                 streamUrl = effectiveStreamUrl,
                 streamHeaders = effectiveHeaders,
                 serverName = effectiveServerName,
+                metadataProvider = effectiveProvider,
+                isAnime = effectiveIsAnime,
             ),
         )
         val trimmed = current.take(MAX_HISTORY_ENTRIES)
-        val arr = JSONArray()
-        trimmed.forEach { item ->
-            arr.put(
-                JSONObject().apply {
-                    put("mediaUrl", item.mediaUrl)
-                    put("title", item.title)
-                    put("posterUrl", item.posterUrl ?: JSONObject.NULL)
-                    put("episodeNumber", item.episodeNumber)
-                    put("positionMs", item.positionMs)
-                    put("durationMs", item.durationMs)
-                    put("audio", item.audio)
-                    put("updatedAtMs", item.updatedAtMs)
-                    put("mediaType", item.mediaType)
-                    put("seasonNumber", item.seasonNumber)
-                    if (!item.streamUrl.isNullOrBlank()) {
-                        put("streamUrl", item.streamUrl)
-                    }
-                    if (!item.serverName.isNullOrBlank()) {
-                        put("serverName", item.serverName)
-                    }
-                    if (item.streamHeaders.isNotEmpty()) {
-                        val hObj = JSONObject()
-                        item.streamHeaders.forEach { (k, v) -> hObj.put(k, v) }
-                        put("streamHeaders", hObj)
-                    }
-                },
-            )
-        }
-        prefs.edit().putString(KEY_ITEMS, arr.toString()).apply()
+        persistList(trimmed)
         _historyFlow.value = trimmed
     }
 
     suspend fun remove(mediaUrl: String) = withContext(Dispatchers.IO) {
         val current = _historyFlow.value.toMutableList()
         if (current.removeAll { it.mediaUrl == mediaUrl }) {
-            val arr = JSONArray()
-            current.forEach { item ->
-                arr.put(
-                    JSONObject().apply {
-                        put("mediaUrl", item.mediaUrl)
-                        put("title", item.title)
-                        put("posterUrl", item.posterUrl ?: JSONObject.NULL)
-                        put("episodeNumber", item.episodeNumber)
-                        put("positionMs", item.positionMs)
-                        put("durationMs", item.durationMs)
-                        put("audio", item.audio)
-                        put("updatedAtMs", item.updatedAtMs)
-                        put("mediaType", item.mediaType)
-                    },
-                )
-            }
-            prefs.edit().putString(KEY_ITEMS, arr.toString()).apply()
+            persistList(current)
             _historyFlow.value = current
         }
     }
@@ -236,24 +195,45 @@ class HistoryRepository(context: Context) {
     suspend fun clear() = clearAll()
 
     suspend fun restoreHistory(items: List<HistoryItem>) = withContext(Dispatchers.IO) {
-        val arr = JSONArray()
-        items.forEach { item ->
-            arr.put(
-                JSONObject().apply {
-                    put("mediaUrl", item.mediaUrl)
-                    put("title", item.title)
-                    put("posterUrl", item.posterUrl ?: JSONObject.NULL)
-                    put("episodeNumber", item.episodeNumber)
-                    put("positionMs", item.positionMs)
-                    put("durationMs", item.durationMs)
-                    put("audio", item.audio)
-                    put("updatedAtMs", item.updatedAtMs)
-                    put("mediaType", item.mediaType)
-                },
-            )
+        persistList(items)
+        _historyFlow.value = items
+    }
+
+    private fun persistList(items: List<HistoryItem>) {
+        val arr = buildJsonArray {
+            items.forEach { item -> add(itemToJson(item)) }
         }
         prefs.edit().putString(KEY_ITEMS, arr.toString()).apply()
-        _historyFlow.value = items
+    }
+
+    private fun itemToJson(item: HistoryItem): JsonObject = buildJsonObject {
+        put("mediaUrl", item.mediaUrl)
+        put("title", item.title)
+        put("posterUrl", item.posterUrl)
+        put("episodeNumber", item.episodeNumber)
+        put("positionMs", item.positionMs)
+        put("durationMs", item.durationMs)
+        put("audio", item.audio)
+        put("updatedAtMs", item.updatedAtMs)
+        put("mediaType", item.mediaType)
+        put("seasonNumber", item.seasonNumber)
+        if (!item.streamUrl.isNullOrBlank()) {
+            put("streamUrl", item.streamUrl)
+        }
+        if (!item.serverName.isNullOrBlank()) {
+            put("serverName", item.serverName)
+        }
+        if (item.streamHeaders.isNotEmpty()) {
+            put("streamHeaders", buildJsonObject {
+                item.streamHeaders.forEach { (k, v) -> put(k, v) }
+            })
+        }
+        if (!item.metadataProvider.isNullOrBlank()) {
+            put("metadataProvider", item.metadataProvider)
+        }
+        if (item.isAnime != null) {
+            put("isAnime", item.isAnime)
+        }
     }
 
     companion object {
@@ -288,7 +268,16 @@ class HistoryRepository(context: Context) {
             mediaUrl: String?,
             durationMs: Long = 0L,
             posterUrl: String? = null,
+            metadataProvider: String? = null,
         ): String {
+            val normProvider = MetadataIdentity.normalizeProvider(metadataProvider)
+            if (normProvider == MetadataIdentity.PROVIDER_TMDB) {
+                return MetadataIdentity.inferKind(rawMediaType, null)
+                    ?: if (durationMs > 50 * 60 * 1000L) "MOVIE" else "TV"
+            }
+            if (normProvider == MetadataIdentity.PROVIDER_ANILIST) {
+                return if (rawMediaType.equals("MOVIE", ignoreCase = true)) "MOVIE" else "ANIME"
+            }
             if (title != null && com.animarvle.app.AnimarvleApp.isDonghua(title)) return "ANIME"
 
             val lowerTitle = title.orEmpty().trim().lowercase(Locale.ROOT)

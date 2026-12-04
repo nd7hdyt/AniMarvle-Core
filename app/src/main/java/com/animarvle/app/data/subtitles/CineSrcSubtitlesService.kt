@@ -81,6 +81,7 @@ object CineSrcSubtitlesService {
                     val release = sub.optString("release").takeIf { it.isNotBlank() }
                     val isHearingImpaired = sub.optBoolean("isHearingImpaired", false)
                     val matchScore = sub.optInt("matchScore").takeIf { it > 0 }
+                    val format = parseSubFormat(sub.optString("format"), cleanUrl)
 
                     val label = buildString {
                         append(display)
@@ -93,7 +94,7 @@ object CineSrcSubtitlesService {
                             url = cleanUrl,
                             language = lang,
                             label = label,
-                            format = SubFormat.SRT,
+                            format = format,
                             display = display,
                             release = release,
                             isHearingImpaired = isHearingImpaired,
@@ -107,6 +108,18 @@ object CineSrcSubtitlesService {
         }
 
         result
+    }
+
+    internal fun parseSubFormat(rawFormat: String?, url: String? = null): SubFormat {
+        val hint = rawFormat?.trim()?.lowercase().orEmpty()
+        val normalizedUrl = url?.substringBefore('?')?.trim()?.lowercase().orEmpty()
+        return when {
+            hint.contains("ssa") || hint.contains("ass") ||
+                normalizedUrl.endsWith(".ass") || normalizedUrl.endsWith(".ssa") -> SubFormat.ASS
+            hint.contains("vtt") || hint.contains("webvtt") ||
+                normalizedUrl.endsWith(".vtt") -> SubFormat.VTT
+            else -> SubFormat.SRT
+        }
     }
 }
 

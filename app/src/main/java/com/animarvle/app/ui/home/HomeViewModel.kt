@@ -596,12 +596,20 @@ class HomeViewModel(
     }
 
     private fun isAnimeHistory(item: com.animarvle.app.ui.player.HistoryItem): Boolean {
+        if (item.isAnime != null) return item.isAnime
+        val provider = com.animarvle.app.data.MetadataIdentity.inferProvider(
+            explicitProvider = item.metadataProvider,
+            posterUrl = item.posterUrl,
+            format = item.mediaType,
+        )
+        if (provider == com.animarvle.app.data.MetadataIdentity.PROVIDER_ANILIST) return true
         val sanitized = HistoryRepository.sanitizeMediaType(
             rawMediaType = item.mediaType,
             title = item.title,
             mediaUrl = item.mediaUrl,
             durationMs = item.durationMs,
             posterUrl = item.posterUrl,
+            metadataProvider = item.metadataProvider,
         )
         return sanitized.equals("ANIME", ignoreCase = true)
     }

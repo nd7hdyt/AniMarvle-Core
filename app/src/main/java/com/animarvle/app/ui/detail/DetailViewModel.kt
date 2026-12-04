@@ -25,6 +25,10 @@ class DetailViewModel(
     private var mediaId: Long,
     private val preferTmdb: Boolean = false,
     private val mediaType: String? = null,
+    private val metadataProvider: String? = null,
+    private val providerAmbiguous: Boolean = false,
+    private val expectedTitle: String? = null,
+    private val expectedYear: Int? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow<DetailState>(DetailState.Loading)
@@ -44,9 +48,22 @@ class DetailViewModel(
         _state.value = DetailState.Loading
         viewModelScope.launch {
             runCatching {
-                val media = repo.details(mediaId, preferTmdb, mediaType) ?: error("Title not found")
-                val resolvedType = mediaType ?: if (media.format.equals("MOVIE", ignoreCase = true)) "movie" else "tv"
-                val recs = runCatching { repo.recommendations(mediaId, preferTmdb, resolvedType) }.getOrDefault(emptyList())
+                val media = repo.detailsByIdentity(
+                    id = mediaId,
+                    metadataProvider = metadataProvider,
+                    preferTmdb = preferTmdb,
+                    mediaType = mediaType,
+                    providerAmbiguous = providerAmbiguous,
+                    expectedTitle = expectedTitle,
+                    expectedYear = expectedYear,
+                ) ?: error("Title not found")
+                val actualIsTmdb = media.isTmdb
+                val resolvedType = if (actualIsTmdb) {
+                    if (media.format.equals("MOVIE", ignoreCase = true)) "movie" else "tv"
+                } else {
+                    mediaType ?: if (media.format.equals("MOVIE", ignoreCase = true)) "movie" else "tv"
+                }
+                val recs = runCatching { repo.recommendations(mediaId, actualIsTmdb, resolvedType) }.getOrDefault(emptyList())
                 media to recs
             }.onSuccess { (media, recs) ->
                 _state.value = DetailState.Content(media, recs)
@@ -61,9 +78,22 @@ class DetailViewModel(
         private val mediaId: Long,
         private val preferTmdb: Boolean = false,
         private val mediaType: String? = null,
+        private val metadataProvider: String? = null,
+        private val providerAmbiguous: Boolean = false,
+        private val expectedTitle: String? = null,
+        private val expectedYear: Int? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            DetailViewModel(repo, mediaId, preferTmdb, mediaType) as T
+            DetailViewModel(
+                repo = repo,
+                mediaId = mediaId,
+                preferTmdb = preferTmdb,
+                mediaType = mediaType,
+                metadataProvider = metadataProvider,
+                providerAmbiguous = providerAmbiguous,
+                expectedTitle = expectedTitle,
+                expectedYear = expectedYear,
+            ) as T
     }
 }

@@ -26,6 +26,8 @@ class AddToMyListBottomSheet : BottomSheetDialogFragment() {
     private var totalEpisodes: Int? = null
     private var year: Int? = null
     private var mediaType: String? = null
+    private var metadataProvider: String? = null
+    private var isAnime: Boolean? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +40,8 @@ class AddToMyListBottomSheet : BottomSheetDialogFragment() {
             totalEpisodes = if (it.containsKey(ARG_TOTAL_EPISODES)) it.getInt(ARG_TOTAL_EPISODES) else null
             year = if (it.containsKey(ARG_YEAR)) it.getInt(ARG_YEAR) else null
             mediaType = it.getString(ARG_MEDIA_TYPE)
+            metadataProvider = com.animarvle.app.data.MetadataIdentity.normalizeProvider(it.getString(ARG_METADATA_PROVIDER))
+            isAnime = if (it.containsKey(ARG_IS_ANIME)) it.getBoolean(ARG_IS_ANIME) else null
         }
     }
 
@@ -57,15 +61,22 @@ class AddToMyListBottomSheet : BottomSheetDialogFragment() {
 
         val repository = (requireActivity().application as com.animarvle.app.AnimarvleApp).container.myList
 
+        val resolvedProvider = com.animarvle.app.data.MetadataIdentity.inferProvider(
+            explicitProvider = metadataProvider,
+            posterUrl = posterUrl,
+            format = format,
+        )
+
         viewLifecycleOwner.lifecycleScope.launch {
-            val currentStatus = repository.getStatus(mediaId)
+            val currentStatus = repository.getStatus(mediaId, mediaType, resolvedProvider)
             binding.btnRemove.isVisible = (currentStatus != null)
             highlightActiveStatus(currentStatus)
         }
 
         fun saveStatus(status: MyListStatus) {
             viewLifecycleOwner.lifecycleScope.launch {
-                val existing = repository.itemsFlow.value.firstOrNull { it.mediaId == mediaId }
+                val existing = repository.findItem(mediaId, mediaType, resolvedProvider)
+                val finalProvider = metadataProvider ?: existing?.metadataProvider ?: resolvedProvider
                 val item = MyListItem(
                     mediaId = mediaId,
                     title = title.ifBlank { existing?.title ?: "" },
@@ -77,6 +88,8 @@ class AddToMyListBottomSheet : BottomSheetDialogFragment() {
                     totalEpisodes = totalEpisodes ?: existing?.totalEpisodes,
                     year = year ?: existing?.year,
                     mediaType = mediaType ?: existing?.mediaType,
+                    metadataProvider = finalProvider,
+                    isAnime = isAnime ?: existing?.isAnime,
                 )
                 repository.upsert(item)
                 Toast.makeText(
@@ -94,7 +107,7 @@ class AddToMyListBottomSheet : BottomSheetDialogFragment() {
 
         binding.btnRemove.setOnClickListener {
             viewLifecycleOwner.lifecycleScope.launch {
-                repository.remove(mediaId)
+                repository.remove(mediaId, mediaType, resolvedProvider)
                 Toast.makeText(requireContext(), getString(R.string.my_list_removed_toast), Toast.LENGTH_SHORT).show()
                 dismiss()
             }
@@ -173,6 +186,8 @@ class AddToMyListBottomSheet : BottomSheetDialogFragment() {
         private const val ARG_TOTAL_EPISODES = "total_episodes"
         private const val ARG_YEAR = "year"
         private const val ARG_MEDIA_TYPE = "media_type"
+        private const val ARG_METADATA_PROVIDER = "metadata_provider"
+        private const val ARG_IS_ANIME = "is_anime"
 
         fun newInstance(
             mediaId: Long,
@@ -183,6 +198,8 @@ class AddToMyListBottomSheet : BottomSheetDialogFragment() {
             totalEpisodes: Int? = null,
             year: Int? = null,
             mediaType: String? = null,
+            metadataProvider: String? = null,
+            isAnime: Boolean? = null,
         ): AddToMyListBottomSheet {
             return AddToMyListBottomSheet().apply {
                 arguments = Bundle().apply {
@@ -194,6 +211,10 @@ class AddToMyListBottomSheet : BottomSheetDialogFragment() {
                     if (totalEpisodes != null) putInt(ARG_TOTAL_EPISODES, totalEpisodes)
                     if (year != null) putInt(ARG_YEAR, year)
                     if (!mediaType.isNullOrBlank()) putString(ARG_MEDIA_TYPE, mediaType)
+                    com.animarvle.app.data.MetadataIdentity.normalizeProvider(metadataProvider)?.let {
+                        putString(ARG_METADATA_PROVIDER, it)
+                    }
+                    if (isAnime != null) putBoolean(ARG_IS_ANIME, isAnime)
                 }
             }
         }

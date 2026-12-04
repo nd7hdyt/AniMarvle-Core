@@ -21,6 +21,11 @@ class AccountRepository(context: Context) {
     val currentAccount: UserAccount?
         get() = _accountFlow.value
 
+    val currentAccountBucketKey: String
+        get() = accountBucketKey(currentAccount)
+
+    var onAccountScopeChanged: ((String) -> Unit)? = null
+
     fun isOnboardingCompleted(): Boolean {
         return prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
     }
@@ -43,6 +48,7 @@ class AccountRepository(context: Context) {
         }
         editor.apply()
         _accountFlow.value = account
+        onAccountScopeChanged?.invoke(accountBucketKey(account))
     }
 
     suspend fun signInWithGoogle(
@@ -160,5 +166,12 @@ class AccountRepository(context: Context) {
         private const val PREFS_NAME = "animarvle_account"
         private const val KEY_USER_ACCOUNT = "user_account_data"
         private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+        const val GUEST_BUCKET_KEY = "guest"
+
+        fun accountBucketKey(account: UserAccount?): String {
+            if (account == null || !account.isLoggedIn) return GUEST_BUCKET_KEY
+            val safeId = account.id.replace(Regex("""[^A-Za-z0-9._-]"""), "_").ifBlank { "default" }
+            return if (account.provider == "Google") "google_$safeId" else "local_$safeId"
+        }
     }
 }

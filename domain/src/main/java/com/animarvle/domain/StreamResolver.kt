@@ -69,8 +69,9 @@ class StreamResolver(
         startAfterServer: String? = null,
         failedServers: Set<String> = emptySet(),
         resumedAtMs: Long = 0L,
+        preloadedOptions: EpisodeOptions? = null,
     ): Flow<ResolveEvent> = flow {
-        val options = withTimeout(timeoutMs) { source.options(episode) }
+        val options = preloadedOptions ?: withTimeout(timeoutMs) { source.options(episode) }
         val servers = options.byAudio[requested.audio]
         if (servers.isNullOrEmpty()) {
             emit(

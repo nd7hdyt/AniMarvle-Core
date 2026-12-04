@@ -610,7 +610,7 @@ class AppContainer(
         com.animarvle.app.ui.download.DownloadRepository(appContext, downloadManager, downloadDirectory)
     }
     val myList: com.animarvle.app.ui.mylist.MyListRepository by lazy {
-        com.animarvle.app.ui.mylist.MyListRepository(appContext).apply {
+        com.animarvle.app.ui.mylist.MyListRepository(appContext, account.currentAccountBucketKey).apply {
             onListChangedListener = {
                 val acc = account.currentAccount
                 if (acc != null && acc.isLoggedIn && acc.provider == "Google") {
@@ -622,10 +622,15 @@ class AppContainer(
         }
     }
     val account: com.animarvle.app.data.account.AccountRepository by lazy {
-        com.animarvle.app.data.account.AccountRepository(appContext)
+        com.animarvle.app.data.account.AccountRepository(appContext).apply {
+            onAccountScopeChanged = { newScope ->
+                myList.setAccountScope(newScope)
+            }
+        }
     }
     val driveSync: com.animarvle.app.data.sync.GoogleDriveSyncRepository by lazy {
-        com.animarvle.app.data.sync.GoogleDriveSyncRepository(appContext, myList, account, http)
+        // Dedicated default OkHttpClient isolates Drive Bearer tokens from streaming proxy retry logic
+        com.animarvle.app.data.sync.GoogleDriveSyncRepository(appContext, myList, account)
     }
 }
 

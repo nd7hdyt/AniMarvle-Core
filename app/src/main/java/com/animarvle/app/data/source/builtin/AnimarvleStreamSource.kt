@@ -324,52 +324,36 @@ class AnimarvleStreamSource(
 
         var resolvedType = if (isAdult) "hentai" else mediaType
 
-        // For adult hentai, query direct HentaiMama first to avoid 14-second worker timeouts
+        // For adult hentai, query direct HentaiMama and HentaiNi first to avoid slow/blocked worker paths
         if (isAdult) {
             val directHM = resolveHentaiMamaDirect(title, effectiveRomaji, synonyms, episodeNum ?: 1)
             if (directHM.isNotEmpty()) {
                 serverList.addAll(directHM)
                 resolvedType = "hentai"
+            } else {
+                val directHN = resolveHentaiNiDirect(title, effectiveRomaji, synonyms, episodeNum ?: 1)
+                if (directHN.isNotEmpty()) {
+                    serverList.addAll(directHN)
+                    resolvedType = "hentai"
+                }
             }
         }
 
         if (serverList.isEmpty()) {
             for (tryType in typesToTry) {
-            val queryAttempts = buildList {
-                // 1. Specific query (with tmdbId, year, romaji, synonyms, and optional lang)
-                add(
-                    buildString {
-                        append("$baseUrl/api/stream?")
-                        if (isAdult) append("adult=1&")
-                        if (tmdbId.isNotBlank() && !isAdult) append("tmdb=").append(URLEncoder.encode(tmdbId, "UTF-8")).append("&")
-                        append("title=").append(URLEncoder.encode(title, "UTF-8"))
-                        if (effectiveRomaji.isNotBlank()) append("&romaji=").append(URLEncoder.encode(effectiveRomaji, "UTF-8"))
-                        if (synonyms.isNotBlank()) append("&synonyms=").append(URLEncoder.encode(synonyms, "UTF-8"))
-                        if (year.isNotBlank() && !isAdult) append("&year=").append(URLEncoder.encode(year, "UTF-8"))
-                        if (reqLang.isNotBlank()) append("&lang=").append(URLEncoder.encode(reqLang, "UTF-8"))
-                        append("&type=").append(tryType)
-                        append("&season=").append(season)
-                        append("&episode=").append(epNum)
-                        append("&v=2")
-                    }
-                )
-                // 2. Broad fallback query if specific query had tmdbId or year (retains romaji and synonyms!)
-                if (!isAdult && (tmdbId.isNotBlank() || year.isNotBlank())) {
-                    add(
-                        buildString {
-                            append("$baseUrl/api/stream?")
-                            append("title=").append(URLEncoder.encode(title, "UTF-8"))
-                            if (effectiveRomaji.isNotBlank()) append("&romaji=").append(URLEncoder.encode(effectiveRomaji, "UTF-8"))
-                            if (synonyms.isNotBlank()) append("&synonyms=").append(URLEncoder.encode(synonyms, "UTF-8"))
-                            if (reqLang.isNotBlank()) append("&lang=").append(URLEncoder.encode(reqLang, "UTF-8"))
-                            append("&type=").append(tryType)
-                            append("&season=").append(season)
-                            append("&episode=").append(epNum)
-                            append("&v=2")
-                        }
-                    )
-                }
-            }
+            val queryAttempts = buildWorkerStreamAttemptUrls(
+                baseUrl = baseUrl,
+                title = title,
+                romaji = effectiveRomaji,
+                synonyms = synonyms,
+                tmdbId = tmdbId,
+                year = year,
+                reqLang = reqLang,
+                tryType = tryType,
+                season = season,
+                episode = epNum,
+                isAdult = isAdult,
+            )
 
             var streamsFound = false
             for (resolveUrl in queryAttempts) {
@@ -464,18 +448,7 @@ class AnimarvleStreamSource(
                                         val tracks = mutableListOf<SubtitleTrack>()
                                         for (j in 0 until subsArray.length()) {
                                             val sub = subsArray.optJSONObject(j) ?: continue
-                                            val subUrl = sub.optString("url")
-                                            val label = sub.optString("label", "English")
-                                            val lang = sub.optString("language", "en")
-                                            val formatStr = sub.optString("type", "srt").uppercase()
-                                            val format = when {
-                                                formatStr.contains("SRT") -> SubFormat.SRT
-                                                formatStr.contains("ASS") -> SubFormat.ASS
-                                                else -> SubFormat.VTT
-                                            }
-                                            if (subUrl.isNotBlank()) {
-                                                tracks.add(SubtitleTrack(url = subUrl, language = lang, label = label, format = format))
-                                            }
+                                            parseWorkerSubtitleTrack(sub)?.let(tracks::add)
                                         }
                                         if (tracks.isNotEmpty()) {
                                             subtitlesCache[streamUrl] = tracks
@@ -537,6 +510,12 @@ class AnimarvleStreamSource(
             if (directHM.isNotEmpty()) {
                 serverList.addAll(directHM)
                 resolvedType = "hentai"
+            } else {
+                val directHN = resolveHentaiNiDirect(title, effectiveRomaji, synonyms, episodeNum ?: 1)
+                if (directHN.isNotEmpty()) {
+                    serverList.addAll(directHN)
+                    resolvedType = "hentai"
+                }
             }
         }
 
@@ -788,6 +767,83 @@ class AnimarvleStreamSource(
         foundOptions
     }
 
+    private suspend fun resolveHentaiNiDirect(
+        title: String,
+        romaji: String?,
+        synonyms: String?,
+        epNum: Int,
+    ): List<ServerOption> = withContext(Dispatchers.IO) {
+        val candidates = buildList {
+            if (title.isNotBlank()) add(title.trim())
+            if (!romaji.isNullOrBlank()) add(romaji.trim())
+            if (!synonyms.isNullOrBlank()) {
+                synonyms.split("|").map { it.trim() }.filter { it.length > 3 }.forEach { add(it) }
+            }
+        }.distinct()
+
+        for (cand in candidates) {
+            if (cand.length < 3) continue
+            val apiUrl = "https://admin.hentaini.com/api/series?_q=${URLEncoder.encode(cand, "UTF-8")}&populate=*"
+            val req = Request.Builder()
+                .url(apiUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Accept", "application/json")
+                .build()
+            val body = runCatching {
+                http.newCall(req).execute().use { if (it.isSuccessful) it.body.string() else null }
+            }.getOrNull() ?: continue
+
+            val seriesList = runCatching { JSONObject(body).optJSONArray("data") }.getOrNull() ?: continue
+            for (i in 0 until seriesList.length()) {
+                val s = seriesList.optJSONObject(i) ?: continue
+                val seriesTitles = listOf("title", "title_english", "title_romaji", "title_japanese")
+                    .mapNotNull { key -> s.optString(key, "").takeIf { it.isNotBlank() && it != "null" } }
+                val matched = seriesTitles.any { st ->
+                    candidates.any { c -> com.animarvle.app.data.MetadataRepository.isTitleMatch(c, st) }
+                }
+                if (!matched) continue
+
+                val episodes = s.optJSONArray("episodes") ?: continue
+                for (j in 0 until episodes.length()) {
+                    val ep = episodes.optJSONObject(j) ?: continue
+                    if (ep.optInt("episode_number", -1) != epNum) continue
+                    val playersArr = runCatching {
+                        val rawPlayers = ep.opt("players")
+                        when (rawPlayers) {
+                            is JSONArray -> rawPlayers
+                            is String -> JSONArray(rawPlayers)
+                            else -> null
+                        }
+                    }.getOrNull() ?: continue
+
+                    for (k in 0 until playersArr.length()) {
+                        val p = playersArr.optJSONObject(k) ?: continue
+                        val pName = p.optString("name", "")
+                        val pUrl = p.optString("url", "")
+                        if (pName.equals("HLS", ignoreCase = true) && pUrl.startsWith("http")) {
+                            headersCache[pUrl] = mapOf(
+                                "Referer" to "https://hentaini.com/",
+                                "Origin" to "https://hentaini.com",
+                                "User-Agent" to USER_AGENT,
+                                "Accept" to "*/*",
+                            )
+                            Log.i(TAG, "Resolved episode $epNum directly from HentaiNi for '$title'")
+                            return@withContext listOf(
+                                ServerOption(
+                                    key = "turbo:0|1080p|hls|$pUrl",
+                                    label = "Spiral",
+                                    hint = "Japanese · 1080p",
+                                    audioLanguage = "Japanese",
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        emptyList()
+    }
+
     private fun fetchHentaiMamaEpisodes(
         title: String?,
         romaji: String?,
@@ -927,6 +983,12 @@ class AnimarvleStreamSource(
                 url.contains("/proxy/") -> mapOf(
                     "Accept" to "*/*",
                 )
+                url.contains("yesterdaymail") || url.contains("hentaini") -> mapOf(
+                    "Referer" to "https://hentaini.com/",
+                    "Origin" to "https://hentaini.com",
+                    "User-Agent" to USER_AGENT,
+                    "Accept" to "*/*",
+                )
                 url.contains("gdvid.info") || url.contains("hentaimama") -> mapOf(
                     "Referer" to "https://hentaimama.io/",
                     "Origin" to "https://hentaimama.io",
@@ -964,6 +1026,111 @@ class AnimarvleStreamSource(
                     }
                 }
             }
+        }
+
+        internal fun buildWorkerStreamAttemptUrls(
+            baseUrl: String,
+            title: String,
+            romaji: String,
+            synonyms: String,
+            tmdbId: String,
+            year: String,
+            reqLang: String,
+            tryType: String,
+            season: String,
+            episode: String,
+            isAdult: Boolean,
+        ): List<String> = buildList {
+            fun buildUrl(includeIdAndYear: Boolean, includeLang: Boolean): String = buildString {
+                append("$baseUrl/api/stream?")
+                if (isAdult) append("adult=1&")
+                if (includeIdAndYear && !isAdult && tmdbId.isNotBlank()) {
+                    append("tmdb=").append(URLEncoder.encode(tmdbId, "UTF-8")).append("&")
+                }
+                append("title=").append(URLEncoder.encode(title, "UTF-8"))
+                if (romaji.isNotBlank()) append("&romaji=").append(URLEncoder.encode(romaji, "UTF-8"))
+                if (synonyms.isNotBlank()) append("&synonyms=").append(URLEncoder.encode(synonyms, "UTF-8"))
+                if (includeIdAndYear && !isAdult && year.isNotBlank()) {
+                    append("&year=").append(URLEncoder.encode(year, "UTF-8"))
+                }
+                if (includeLang && reqLang.isNotBlank()) {
+                    append("&lang=").append(URLEncoder.encode(reqLang, "UTF-8"))
+                }
+                append("&type=").append(tryType)
+                append("&season=").append(season)
+                append("&episode=").append(episode)
+                append("&v=2")
+            }
+
+            // 1. Specific query (with tmdbId, year, romaji, synonyms, and optional lang)
+            add(buildUrl(includeIdAndYear = true, includeLang = true))
+            // 2. Broad fallback query if specific query had tmdbId or year (retains romaji and synonyms!)
+            if (!isAdult && (tmdbId.isNotBlank() || year.isNotBlank())) {
+                add(buildUrl(includeIdAndYear = false, includeLang = true))
+            }
+            // 3. Language-unfiltered query when requested audio (e.g. DUB) returned 0 streams so
+            // EpisodeOptions can surface available SUB streams instead of hiding the episode.
+            if (reqLang.isNotBlank()) {
+                add(buildUrl(includeIdAndYear = !isAdult, includeLang = false))
+            }
+        }.distinct()
+
+        internal fun parseWorkerSubtitleTrack(sub: JSONObject): SubtitleTrack? = buildWorkerSubtitleTrack(
+            url = sub.optString("url").orEmpty(),
+            label = sub.optString("label").orEmpty(),
+            title = sub.optString("title").orEmpty(),
+            language = sub.optString("language", "en").orEmpty(),
+            kind = sub.optString("kind").orEmpty(),
+            type = sub.optString("type").orEmpty(),
+            format = sub.optString("format").orEmpty(),
+        )
+
+        internal fun buildWorkerSubtitleTrack(
+            url: String,
+            label: String = "",
+            title: String = "",
+            language: String = "en",
+            kind: String = "",
+            type: String = "",
+            format: String = "",
+        ): SubtitleTrack? {
+            val subUrl = url.trim()
+            if (subUrl.isBlank()) return null
+
+            val rawTitle = label.trim().ifBlank { title.trim() }
+            val rawKind = kind.trim().lowercase()
+            val urlLower = subUrl.lowercase()
+
+            // Filter seekbar thumbnail preview VTT tracks so ExoPlayer never selects them as dialogue subtitles.
+            if (rawKind == "thumbnails" ||
+                rawTitle.equals("thumbnails", ignoreCase = true) ||
+                rawTitle.equals("thumbnail", ignoreCase = true) ||
+                urlLower.contains("thumbnails.vtt") ||
+                urlLower.contains("/preview/")
+            ) {
+                return null
+            }
+
+            val rawLang = language.trim()
+            val detectedLang = com.animarvle.app.ui.player.SpokenLanguage.fromRawTag(rawLang)
+                ?: com.animarvle.app.ui.player.SpokenLanguage.fromRawTag(rawTitle)
+            val langCode = detectedLang?.code ?: rawLang.ifBlank { "en" }.lowercase()
+            val display = detectedLang?.displayName
+            val resolvedLabel = rawTitle.ifBlank { display ?: "English" }
+            val formatHint = type.trim().ifBlank { format.trim() }
+            val resolvedFormat = com.animarvle.app.data.subtitles.CineSrcSubtitlesService.parseSubFormat(formatHint, subUrl)
+            val isHi = resolvedLabel.contains("SDH", ignoreCase = true) ||
+                resolvedLabel.contains("HIDI", ignoreCase = true) ||
+                resolvedLabel.contains("[CC]", ignoreCase = true)
+
+            return SubtitleTrack(
+                url = subUrl,
+                language = langCode,
+                label = resolvedLabel,
+                format = resolvedFormat,
+                display = display,
+                isHearingImpaired = isHi,
+            )
         }
     }
 }

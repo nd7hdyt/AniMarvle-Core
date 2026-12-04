@@ -41,22 +41,37 @@ class ScheduleFragment : Fragment() {
     private var pulseAnimator: ObjectAnimator? = null
     private val adapter = ScheduleAdapter(
         onOpen = { item ->
-            val isMovie = item.format.equals("Movie", ignoreCase = true)
+            val provider = com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(item.isTmdb)
+            val mediaType = com.animarvle.app.data.MetadataIdentity.navigationMediaTypeFor(
+                isTmdb = item.isTmdb,
+                format = item.format,
+            )
             findNavController().navigate(
                 R.id.detailsFragment,
                 bundleOf(
                     "mediaId" to item.mediaId,
-                    "mediaType" to if (isMovie) "movie" else "tv",
+                    "mediaType" to mediaType,
+                    "metadataProvider" to provider,
+                    "preferTmdb" to item.isTmdb,
+                    "expectedTitle" to item.title,
                 ),
             )
         },
         onToggleMyList = { item ->
+            val provider = com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(item.isTmdb)
+            val mediaType = com.animarvle.app.data.MetadataIdentity.saveMediaTypeFor(
+                isTmdb = item.isTmdb,
+                format = item.format,
+            )
             val sheet = AddToMyListBottomSheet.newInstance(
                 mediaId = item.mediaId,
                 title = item.title,
                 posterUrl = item.coverUrl,
                 format = item.format,
                 totalEpisodes = item.totalEpisodes,
+                mediaType = mediaType,
+                metadataProvider = provider,
+                isAnime = !item.isTmdb,
             )
             sheet.show(childFragmentManager, AddToMyListBottomSheet.TAG)
         },

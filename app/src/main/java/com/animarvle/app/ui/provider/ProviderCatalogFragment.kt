@@ -167,15 +167,25 @@ class ProviderCatalogFragment : Fragment() {
 
     private fun navigateToDetails(media: Media) {
         val id = media.originalId ?: media.id.toLongOrNull() ?: -1L
-        val isMoviesTv = com.animarvle.app.data.MediaTypeManager.getInstance(requireContext())
-            .currentMode.value == com.animarvle.app.data.AppMediaMode.MOVIES_TV
-        val mediaType = media.mediaType ?: if (media.tags.contains("MOVIE")) "MOVIE" else "ANIME"
-        val isExplicitAnime = mediaType.equals("ANIME", ignoreCase = true)
-        val preferTmdb = if (isExplicitAnime) false else isMoviesTv
+        val resolvedProvider = media.isTmdb?.let { com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(it) }
+            ?: com.animarvle.app.data.MetadataIdentity.inferProviderFromPosterUrl(media.posterUrl)
+        val fallbackType = media.mediaType ?: if (media.tags.contains("MOVIE")) "MOVIE" else "TV"
         val args = Bundle().apply {
             putLong("mediaId", id)
-            putString("mediaType", mediaType)
-            putBoolean("preferTmdb", preferTmdb)
+            putString("expectedTitle", media.title)
+            media.year?.toIntOrNull()?.takeIf { it > 0 }?.let { putInt("expectedYear", it) }
+            if (resolvedProvider != null) {
+                val isTmdb = resolvedProvider == com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB
+                putString("metadataProvider", resolvedProvider)
+                putBoolean("preferTmdb", isTmdb)
+                putString(
+                    "mediaType",
+                    com.animarvle.app.data.MetadataIdentity.navigationMediaTypeFor(isTmdb, fallbackType, fallbackType),
+                )
+            } else {
+                putBoolean("providerAmbiguous", true)
+                putString("mediaType", fallbackType)
+            }
         }
         findNavController().navigate(R.id.detailsFragment, args)
     }

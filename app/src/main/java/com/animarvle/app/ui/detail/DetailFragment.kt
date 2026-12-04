@@ -80,16 +80,35 @@ class DetailFragment : Fragment() {
         val mediaId = arguments?.getLong("mediaId") ?: -1L
         val mediaType = arguments?.getString("mediaType")
         val repo = (requireActivity().application as AnimarvleApp).container.metadata
+        val metadataProviderArg = com.animarvle.app.data.MetadataIdentity.normalizeProvider(
+            arguments?.getString("metadataProvider")
+        )
+        val providerAmbiguous = arguments?.getBoolean("providerAmbiguous", false) ?: false
+        val expectedTitle = arguments?.getString("expectedTitle")
+        val expectedYear = arguments?.getInt("expectedYear", 0)?.takeIf { it > 0 }
         val isExplicitAnime = mediaType?.equals("anime", ignoreCase = true) == true
-        val preferTmdb = if (arguments?.containsKey("preferTmdb") == true) {
-            arguments?.getBoolean("preferTmdb", false) ?: false
-        } else if (isExplicitAnime) {
-            false
-        } else {
-            com.animarvle.app.data.MediaTypeManager.getInstance(requireContext())
+        val preferTmdb = when {
+            metadataProviderArg == com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB -> true
+            metadataProviderArg == com.animarvle.app.data.MetadataIdentity.PROVIDER_ANILIST -> false
+            arguments?.containsKey("preferTmdb") == true -> arguments?.getBoolean("preferTmdb", false) ?: false
+            providerAmbiguous -> false
+            isExplicitAnime -> false
+            else -> com.animarvle.app.data.MediaTypeManager.getInstance(requireContext())
                 .currentMode.value == com.animarvle.app.data.AppMediaMode.MOVIES_TV
         }
-        viewModel = ViewModelProvider(this, DetailViewModel.Factory(repo, mediaId, preferTmdb, mediaType))[DetailViewModel::class.java]
+        viewModel = ViewModelProvider(
+            this,
+            DetailViewModel.Factory(
+                repo = repo,
+                mediaId = mediaId,
+                preferTmdb = preferTmdb,
+                mediaType = mediaType,
+                metadataProvider = metadataProviderArg,
+                providerAmbiguous = providerAmbiguous,
+                expectedTitle = expectedTitle,
+                expectedYear = expectedYear,
+            )
+        )[DetailViewModel::class.java]
 
         binding.recommendations.layoutManager = LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
         binding.recommendations.adapter = recommendationsAdapter
@@ -120,6 +139,10 @@ class DetailFragment : Fragment() {
             val state = viewModel.state.value
             if (state is DetailState.Content) {
                 val media = state.media
+                val provider = com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(media.isTmdb)
+                val saveType = com.animarvle.app.data.MetadataIdentity.saveMediaTypeFor(media.isTmdb, media.format)
+                val isAnime = com.animarvle.app.data.MetadataRepository.isAnimeMedia(media) ||
+                    media.genres.any { it.equals("Hentai", ignoreCase = true) }
                 val sheet = com.animarvle.app.ui.mylist.AddToMyListBottomSheet.newInstance(
                     mediaId = media.id,
                     title = media.title,
@@ -128,7 +151,9 @@ class DetailFragment : Fragment() {
                     score = media.score,
                     totalEpisodes = media.episodes,
                     year = media.year,
-                    mediaType = if (media.format?.contains("TV", ignoreCase = true) == true) "TV" else "MOVIE",
+                    mediaType = saveType,
+                    metadataProvider = provider,
+                    isAnime = isAnime,
                 )
                 sheet.show(childFragmentManager, com.animarvle.app.ui.mylist.AddToMyListBottomSheet.TAG)
             } else {
@@ -313,7 +338,20 @@ class DetailFragment : Fragment() {
 
     private fun updateBookmarkState(items: List<com.animarvle.app.ui.mylist.MyListItem>) {
         val media = current ?: return
-        val saved = items.firstOrNull { it.mediaId == media.id }
+        val provider = com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(media.isTmdb)
+        val saveType = com.animarvle.app.data.MetadataIdentity.saveMediaTypeFor(media.isTmdb, media.format)
+        val saved = items.firstOrNull {
+            com.animarvle.app.data.MetadataIdentity.matchesEntry(
+                existingMediaId = it.mediaId,
+                existingProvider = it.metadataProvider,
+                existingPosterUrl = it.posterUrl,
+                existingFormat = it.format,
+                existingMediaType = it.mediaType,
+                targetMediaId = media.id,
+                targetProvider = provider,
+                targetMediaType = saveType,
+            )
+        }
         val accentColor = com.animarvle.app.ui.theme.AppTheme.accent(requireContext())
         if (saved != null) {
             binding.bookmark.setImageResource(R.drawable.ic_bookmark_filled)
@@ -538,6 +576,11 @@ class DetailFragment : Fragment() {
             putString("poster", seasonObj?.posterUrl ?: media.bannerUrl ?: media.coverUrl)
             putString("animeTitle", media.title)
             val preferTmdb = media.isTmdb
+            putString("metadataProvider", com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(preferTmdb))
+            if (preferTmdb) {
+                putString("tmdbKind", if (isMovie) "MOVIE" else "TV")
+            }
+            putBoolean("isAnime", !isAsianAdult && (isDonghua || isHentai || type == MediaType.ANIME))
             putBoolean("preferTmdb", preferTmdb)
             putBoolean("isMovie", isMovie)
             putBoolean("isAdult", isAsianAdult)
@@ -589,8 +632,9 @@ class DetailFragment : Fragment() {
             binding.downloadButton.isEnabled = false
             val (type, _) = resolveMediaType(media)
             val maxEp = epNumbers.maxOrNull() ?: 1
+            val prefix = if (media.isTmdb) "tmdb" else "anilist"
             val meta = MetaQuery(
-                metaId = "anilist:${media.id}",
+                metaId = "$prefix:${media.id}",
                 type = type,
                 titles = Titles(
                     english = media.title,
@@ -754,14 +798,33 @@ class DetailFragment : Fragment() {
     }
 
     private fun open(media: MediaUi) {
-        val isMovie = media.format.equals("MOVIE", ignoreCase = true)
-        open(media.id, if (isMovie) "movie" else "tv")
+        val provider = com.animarvle.app.data.MetadataIdentity.providerFromIsTmdb(media.isTmdb)
+        val navType = com.animarvle.app.data.MetadataIdentity.navigationMediaTypeFor(media.isTmdb, media.format)
+        open(
+            id = media.id,
+            mediaType = navType,
+            preferTmdb = media.isTmdb,
+            metadataProvider = provider,
+            expectedTitle = media.title,
+            expectedYear = media.year,
+        )
     }
 
-    private fun open(id: Long, mediaType: String? = null) {
+    private fun open(
+        id: Long,
+        mediaType: String? = null,
+        preferTmdb: Boolean = false,
+        metadataProvider: String? = null,
+        expectedTitle: String? = null,
+        expectedYear: Int? = null,
+    ) {
         val args = Bundle().apply {
             putLong("mediaId", id)
             if (mediaType != null) putString("mediaType", mediaType)
+            putBoolean("preferTmdb", preferTmdb)
+            metadataProvider?.let { putString("metadataProvider", it) }
+            expectedTitle?.takeIf { it.isNotBlank() }?.let { putString("expectedTitle", it) }
+            expectedYear?.takeIf { it > 0 }?.let { putInt("expectedYear", it) }
         }
         findNavController().navigate(R.id.detailFragment, args)
     }

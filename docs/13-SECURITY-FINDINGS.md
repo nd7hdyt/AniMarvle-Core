@@ -188,7 +188,7 @@ An external security and architecture code review identified 13 high- and medium
     )
     return@flow
     ```
-  - This allows `PlayerViewModel` to trigger `handleSourceFailure()` and seamlessly advance to the next available extension/source that provides `SUB`.
+  - This allows `PlayerViewModel` to advance across allowed sources and, when none provide the requested category, surface structured fallback audio options (`availableFallbackAudios` on `PlayerUiState` / `errorAudioRow` in `PlayerFragment`) so the user can explicitly switch audio without weakening strict resolution or source quarantine.
 
 ---
 
@@ -232,12 +232,13 @@ An external security and architecture code review identified 13 high- and medium
 
 ### Finding 11: Metadata IDs Colliding Between Providers
 - **Severity:** Medium · Data Modeling
-- **Files:** `MyListItem.kt`, `GoogleDriveSyncRepository.kt`, `AddToMyListBottomSheet.kt`, `MyListFragment.kt`
-- **Issue:** Numeric IDs from AniList and TMDB can collide (e.g. ID 550 for both an anime and a movie).
+- **Files:** `MetadataIdentity.kt`, `MyListItem.kt`, `MyListRepository.kt`, `GoogleDriveSyncRepository.kt`, `HistoryRepository.kt`, `AddToMyListBottomSheet.kt`, `MyListFragment.kt`, `MetadataRepository.kt`
+- **Issue:** Numeric IDs from AniList and TMDB can collide (e.g. ID 550 for both an anime and a movie), and TMDB anime/hentai entries saved with `mediaType = "ANIME"` could still route to AniList or cross-collide.
 - **Action Applied:**
-  - Added `mediaType` and `uniqueKey: String get() = "${mediaType?.uppercase() ?: "UNKNOWN"}:$mediaId"` to `MyListItem`.
-  - Propagated explicit `mediaType` across bottom sheets and fragment navigation.
-  - Keyed sync merging and tombstones by `uniqueKey`.
+  - Added `MetadataIdentity` (`ANILIST` vs `TMDB`) alongside `mediaType` (`MOVIE` / `TV` / `ANIME`) and `isAnime` classification.
+  - Updated `MyListItem.uniqueKey` to `"$normProvider:$keyType:$mediaId"` when `metadataProvider` is set (keeping `"${mediaType?.uppercase() ?: "UNKNOWN"}:$mediaId"` for legacy items).
+  - Propagated `metadataProvider`, TMDB kind, and `isAnime` across details, bottom sheets, history, and fragment navigation; ambiguous legacy items require verified `isTitleMatch` matching in `MetadataRepository.detailsByIdentity(...)`.
+  - Keyed sync merging, repository lookups/removals, and tombstones by provider-scoped keys.
 
 ---
 

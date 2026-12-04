@@ -87,6 +87,7 @@
     <string name="details_resume">Resume</string>
     <string name="details_sub">SUB</string>
     <string name="details_dub">DUB</string>
+    <string name="details_error_title">Unable to load details</string>
 
     <!-- Player (PROMPT §8 / ARCH §8) -->
     <string name="player_back">Back</string>

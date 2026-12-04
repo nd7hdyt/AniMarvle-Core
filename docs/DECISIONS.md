@@ -2624,4 +2624,25 @@ Following the feature and layout implementations across the app, an audit of int
   | **Hanging Network Requests in Ported Scrapers** | Scrapers scraping third-party websites without timeout boundaries causing UI or coroutine thread starvation. | Miru enforces per-call VM termination; ported scrapers in Animarvle must wrap network queries in Kotlin Coroutines `withTimeout(15000L)` and Cloudflare Worker `AbortController(3500ms)`. | Enforced in `serverless-worker/worker.js` and `ExtensionProbe.kt`. |
   | **CORS and Hotlink Blocks on Stream Segments** | Video players failing to load extracted streams when headers (`Referer`, `Origin`) cannot be attached by ExoPlayer. | For sensitive CDNs, mirror URLs route through Animarvle's Cloudflare Worker (`/proxy/m3u8`) or use ExoPlayer `DefaultHttpDataSource.Factory` request headers. | Verified against Animarvle's existing `/proxy/m3u8` streaming pipeline. |
 
+## Decision 54: Independent Metadata Provider Identity, Direct CDN Preservation & Structured Audio/Hentai Fallback (2026-12-03)
+- **Context:**
+  - Saving or opening TMDB anime/hentai entries (such as *Overflow*) with `mediaType = "ANIME"` or generic `TV`/`MOVIE` formats collapsed provider routing and AniList vs. TMDB kind, causing cross-provider collisions and wrong detail pages for legacy bookmarks.
+  - `ChromeFingerprintInterceptor` replaced `okhttp/4.12.0` with Chrome 133 headers on `bcdn` cluster hosts and retried 403s through the worker proxy, breaking direct CDN playback/downloads.
+  - `PlayerViewModel` flattened `ResolveEvent.AudioUnavailable` into generic failures, and `onPlaybackFailed` attempted to resolve empty placeholder `SourceEpisode(url = "")` objects after `"saved"` stream playback failed.
+  - Worker-side `admin.hentaini.com` lookups timed out on Cloudflare edge / missed titles whose primary `title` was Romaji while `title_english` matched the app query (e.g. *Adam's Sweet Agony* / *Modaete yo, Adam-kun*).
+- **Resolution:**
+  1. *Independent Provider, Kind, and Classification (`MetadataIdentity.kt`, `MyListItem.kt`, `HistoryRepository.kt`, `MetadataRepository.kt`):*
+     - Separated `metadataProvider` (`ANILIST` / `TMDB`), TMDB kind (`MOVIE` / `TV`), and `isAnime` across My List, Drive sync (`PROVIDER:KIND:ID` keys and scoped tombstones), Continue Watching history, and Detail view models.
+     - Legacy entries without `metadataProvider` only infer provider from `anilist.co` / `tmdb.org` poster hosts or AniList-exclusive formats (`OVA`, `ONA`, `TV_SHORT`, `SPECIAL`, `MUSIC`, etc.); ambiguous legacy items require verified `isTitleMatch` matching in `MetadataRepository.detailsByIdentity(...)`.
+  2. *Direct-Only `bcdn` Header Preservation (`ChromeFingerprintInterceptor.kt`):*
+     - Added `isDirectOnlyPlaybackHost` (`hakunaymatata.com`/subdomains, `bcdn.*`, `acdn.*`, `vcdn.*`, `fcdn.*`, `watch32.*`, excluding `filmboom` and `bcdnxw.*`) preserving `okhttp/4.12.0` with zero `Referer`/`Origin`/`sec-ch-ua*` headers and no `/proxy/` retry.
+  3. *Structured `AudioUnavailable` Recovery & Saved-Stream Reload (`PlayerViewModel.kt`, `PlayerFragment.kt`):*
+     - Propagated `unavailableRequestedAudio` and `availableFallbackAudios` to `PlayerUiState` without auto-switching away from requested audio or breaking adult/hentai quarantine, surfacing explicit action chips in `PlayerFragment.renderErrorChoices`.
+     - Updated `onPlaybackFailed` to reload real episodes via `loadAndResolve(resumeAt)` when `"saved"` or placeholder episodes fail.
+  4. *Direct On-Device HentaiNi Fallback (`AnimarvleStreamSource.kt`, `serverless-worker/worker.js`):*
+     - Added `resolveHentaiNiDirect` on `AnimarvleStreamSource` querying `admin.hentaini.com` across `title`, `title_english`, `title_romaji`, and `title_japanese`, and configured `yesterdaymail.com`/`hentaini.com` `Referer`/`Origin` headers in `buildHeadersForUrl`.
+     - Added `gdvid.info` and `fetch.nexabloom.top` to `ALLOWED_STREAM_DOMAINS` in `worker.js`.
+- **Verification:**
+  - `.\gradlew.bat testDebugUnitTest --no-daemon`: passed (`AnimeClassificationTest`, `MetadataIdentityTest`, `GoogleDriveSyncRepositoryTest`, `ChromeFingerprintInterceptorTest`, `MyListRepositoryTest`, `AudioLanguageInferenceTest`, `HistoryRepositoryTest`, `PlayerViewModelRecoveryTest`, `AppUpdateRepositoryTest`, `ResolverAcceptanceTest`).
+  - Verified on connected `SM-A546S` (`R5CW9155X1H`) with live `bcdn` playback and *Adam's Sweet Agony* resolution.
 

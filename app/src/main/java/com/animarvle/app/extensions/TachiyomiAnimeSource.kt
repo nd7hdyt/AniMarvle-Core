@@ -215,12 +215,18 @@ class TachiyomiAnimeSource(
             }
         }
 
+        val mediaTypeExtra = episode.extra["mediaType"].orEmpty()
+        val isNonAnimeMovieOrTv = mediaTypeExtra.equals("movie", ignoreCase = true) ||
+            mediaTypeExtra.equals("tv", ignoreCase = true)
+
         val dubServers = when {
+            isNonAnimeMovieOrTv && !isSourceDubSpecialized -> dubHosters.ifEmpty { allServers }
             isDubMedia || isSourceDubSpecialized -> allServers
             else -> dubHosters
         }
 
         val subServers = when {
+            isNonAnimeMovieOrTv -> subHosters.ifEmpty { allServers }
             isDubMedia -> emptyList() // Dub-only release has no sub
             else -> subHosters
         }
@@ -230,6 +236,7 @@ class TachiyomiAnimeSource(
                 // If both sub and dub are available, provide both
                 if (subServers.isNotEmpty()) put(Audio.SUB, subServers)
                 if (dubServers.isNotEmpty()) put(Audio.DUB, dubServers)
+                if (isNonAnimeMovieOrTv && allServers.isNotEmpty()) put(Audio.RAW, allServers)
                 // Also provide full combined list under the active audio if needed,
                 // or ensure both are present
                 if (isEmpty()) {

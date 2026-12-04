@@ -164,4 +164,140 @@ class GoogleDriveSyncRepositoryTest {
         assertTrue(merged.any { it.uniqueKey == "MOVIE:550" && it.title == "Fight Club" })
         assertTrue(merged.any { it.uniqueKey == "ANIME:550" && it.title == "Anime Show 550" })
     }
+
+    @Test
+    fun testV2SyncPayloadRoundTripPreservesItemsAndTombstones() {
+        val items = listOf(
+            createItem(100L, "Frieren", MyListStatus.WATCHING, 5000L, mediaType = "ANIME"),
+            createItem(550L, "Fight Club", MyListStatus.COMPLETED, 6000L, mediaType = "MOVIE"),
+        )
+        val tombstones = mapOf("ANIME:200" to 7000L, "MOVIE:999" to 8000L)
+
+        val json = GoogleDriveSyncRepository.serializeSyncPayload(items, tombstones)
+        val parsed = GoogleDriveSyncRepository.deserializeSyncPayload(json)
+
+        assertTrue(!parsed.isLegacyFormat)
+        assertEquals(2, parsed.items.size)
+        assertEquals(2, parsed.tombstones.size)
+        assertEquals(7000L, parsed.tombstones["ANIME:200"])
+        assertEquals(8000L, parsed.tombstones["MOVIE:999"])
+    }
+
+    @Test
+    fun testLegacyArrayPayloadDeserializesForMixedVersionBackwardsCompat() {
+        val legacyJson = """[{"mediaId":42,"title":"Cowboy Bebop","status":"watching","progress":3,"updatedAtMs":4500,"mediaType":"ANIME"}]"""
+        val parsed = GoogleDriveSyncRepository.deserializeSyncPayload(legacyJson)
+
+        assertTrue(parsed.isLegacyFormat)
+        assertEquals(1, parsed.items.size)
+        assertEquals("Cowboy Bebop", parsed.items[0].title)
+        assertTrue(parsed.tombstones.isEmpty())
+    }
+
+    @Test
+    fun testTmdbAndAniListEntriesWithSameIdCoexistAcrossSyncMerge() {
+        val tmdbHentai = MyListItem(
+            mediaId = 105248L,
+            title = "TMDB Hentai",
+            posterUrl = "https://image.tmdb.org/t/p/w500/t.jpg",
+            format = "TV",
+            score = 7.0,
+            status = MyListStatus.WATCHING,
+            updatedAtMs = 4000L,
+            mediaType = "TV",
+            metadataProvider = "TMDB",
+            isAnime = true,
+        )
+        val anilistShow = MyListItem(
+            mediaId = 105248L,
+            title = "AniList Show",
+            posterUrl = "https://s4.anilist.co/a.jpg",
+            format = "TV",
+            score = 8.0,
+            status = MyListStatus.COMPLETED,
+            updatedAtMs = 5000L,
+            mediaType = "ANIME",
+            metadataProvider = "ANILIST",
+            isAnime = true,
+        )
+
+        val merged = GoogleDriveSyncRepository.mergeLists(
+            local = listOf(tmdbHentai),
+            remote = listOf(anilistShow),
+            tombstones = mapOf("TMDB:MOVIE:105248" to 9000L),
+        )
+        assertEquals(2, merged.size)
+        assertTrue(merged.any { it.uniqueKey == "TMDB:TV:105248" })
+        assertTrue(merged.any { it.uniqueKey == "ANILIST:ANIME:105248" })
+
+        val payload = GoogleDriveSyncRepository.serializeSyncPayload(merged, emptyMap())
+        val roundTripped = GoogleDriveSyncRepository.deserializeSyncPayload(payload)
+        assertEquals(2, roundTripped.items.size)
+        assertEquals("TMDB", roundTripped.items.first { it.title == "TMDB Hentai" }.metadataProvider)
+        assertEquals(true, roundTripped.items.first { it.title == "TMDB Hentai" }.isAnime)
+    }
+
+    @Test
+    fun testLegacyPosterInferredItemSharesKeyAndHonorsNewTombstoneAcrossSyncMerge() {
+        val legacyTmdbRemote = MyListItem(
+            mediaId = 241002L,
+            title = "Legacy TMDB TV",
+            posterUrl = "https://image.tmdb.org/t/p/w500/legacy.jpg",
+            format = "TV",
+            score = 7.9,
+            status = MyListStatus.WATCHING,
+            updatedAtMs = 1000L,
+            mediaType = "ANIME",
+            metadataProvider = null,
+        )
+        val explicitTmdbLocal = MyListItem(
+            mediaId = 241002L,
+            title = "Legacy TMDB TV",
+            posterUrl = "https://image.tmdb.org/t/p/w500/legacy.jpg",
+            format = "TV",
+            score = 7.9,
+            status = MyListStatus.COMPLETED,
+            updatedAtMs = 5000L,
+            mediaType = "TV",
+            metadataProvider = "TMDB",
+        )
+        assertEquals(explicitTmdbLocal.uniqueKey, legacyTmdbRemote.uniqueKey)
+        assertEquals("TMDB:TV:241002", legacyTmdbRemote.uniqueKey)
+
+        // Old + new forms merge into one item instead of duplicating
+        val deduplicated = GoogleDriveSyncRepository.mergeLists(
+            local = listOf(explicitTmdbLocal),
+            remote = listOf(legacyTmdbRemote),
+        )
+        assertEquals(1, deduplicated.size)
+        assertEquals(MyListStatus.COMPLETED, deduplicated[0].status)
+
+        // Tombstone for the new explicit key suppresses the legacy untagged remote form
+        val afterDelete = GoogleDriveSyncRepository.mergeLists(
+            local = emptyList(),
+            remote = listOf(legacyTmdbRemote),
+            tombstones = mapOf(explicitTmdbLocal.uniqueKey to 6000L),
+        )
+        assertTrue(afterDelete.isEmpty())
+
+        // Same invariant holds for AniList poster-inferred legacy items
+        val legacyAnilistRemote = MyListItem(
+            mediaId = 132052L,
+            title = "Legacy AniList",
+            posterUrl = "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx132052.jpg",
+            format = "TV",
+            score = 8.4,
+            status = MyListStatus.PLAN_TO_WATCH,
+            updatedAtMs = 1000L,
+            mediaType = "ANIME",
+            metadataProvider = null,
+        )
+        assertEquals("ANILIST:ANIME:132052", legacyAnilistRemote.uniqueKey)
+        val anilistAfterDelete = GoogleDriveSyncRepository.mergeLists(
+            local = emptyList(),
+            remote = listOf(legacyAnilistRemote),
+            tombstones = mapOf("ANILIST:ANIME:132052" to 2000L),
+        )
+        assertTrue(anilistAfterDelete.isEmpty())
+    }
 }

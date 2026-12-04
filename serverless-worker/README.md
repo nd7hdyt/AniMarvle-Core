@@ -23,9 +23,10 @@ Cloudflare gives you **100,000 requests per day for free** forever. You will nev
    - Resolves full episode lists with real titles and high-definition `.webp` snapshot thumbnails for anime & adult anime/hentai.
    - Returns structured JSON `{ success: true, title: "...", episodes: [{ episode, title, thumbnail, url }] }` in <1.5s.
 
-4. **Stream Availability & Dead-Link Filtering:**
+4. **Stream Availability, SSRF Allowlisting & Proxy Signing (`PROXY_SECRET`):**
    - Detects and drops challenged or unreachable endpoints before passing streams to the client, preventing dead server entries.
-   - Built 100% on standard Cloudflare Worker Web APIs (`fetch`, `atob`, `crypto.getRandomValues`) with pure-JS TweetNaCl and zero Node.js runtime dependencies.
+   - Proxy routes (`/proxy/video`, `/proxy/m3u8`, `/proxy/ts`) enforce private/loopback IP blocking (`isPrivateOrBlockedHost`), `ALLOWED_STREAM_DOMAINS` host allowlisting (including verified CDN hosts `gdvid.info` and `fetch.nexabloom.top`), and HMAC-SHA256 token verification (`env.PROXY_SECRET`, reported at `/` as `proxySigningMode: "hmac-env-secret"`).
+   - Built 100% on standard Cloudflare Worker Web APIs (`fetch`, `atob`, `crypto.subtle`, `crypto.getRandomValues`) with pure-JS TweetNaCl and zero Node.js runtime dependencies.
 
 ---
 

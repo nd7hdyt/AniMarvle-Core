@@ -91,22 +91,26 @@ class MyListFragment : Fragment() {
 
         adapter = MyListAdapter(
             onItemClick = { item ->
-                val isExplicitAnime = item.mediaType?.equals("ANIME", ignoreCase = true) == true
-                val isExplicitMovie = item.mediaType?.equals("MOVIE", ignoreCase = true) == true
-                val isExplicitTv = item.mediaType?.equals("TV", ignoreCase = true) == true
-
-                val isMovie = isExplicitMovie || item.format?.equals("MOVIE", ignoreCase = true) == true ||
-                    item.format?.equals("Movie", ignoreCase = true) == true
-                val isTv = isExplicitTv || item.format?.equals("TV", ignoreCase = true) == true ||
-                    item.format?.contains("SERIES", ignoreCase = true) == true
-                val mediaType = if (isExplicitAnime) "ANIME" else if (isMovie) "MOVIE" else if (isTv) "TV" else "ANIME"
-                val isMoviesTv = com.animarvle.app.data.MediaTypeManager.getInstance(requireContext())
-                    .currentMode.value == com.animarvle.app.data.AppMediaMode.MOVIES_TV
-                val preferTmdb = if (isExplicitAnime) false else (isMoviesTv || isMovie || isTv)
+                val resolvedProvider = item.resolvedProvider
+                val kind = item.resolvedKind ?: item.mediaType
                 val args = Bundle().apply {
                     putLong("mediaId", item.mediaId)
-                    putString("mediaType", mediaType)
-                    putBoolean("preferTmdb", preferTmdb)
+                    putString("expectedTitle", item.title)
+                    item.year?.takeIf { it > 0 }?.let { putInt("expectedYear", it) }
+                    if (resolvedProvider != null) {
+                        val isTmdb = resolvedProvider == com.animarvle.app.data.MetadataIdentity.PROVIDER_TMDB
+                        putString("metadataProvider", resolvedProvider)
+                        putBoolean("preferTmdb", isTmdb)
+                        val navType = com.animarvle.app.data.MetadataIdentity.navigationMediaTypeFor(
+                            isTmdb = isTmdb,
+                            format = item.format,
+                            fallbackMediaType = kind,
+                        )
+                        putString("mediaType", navType)
+                    } else {
+                        putBoolean("providerAmbiguous", true)
+                        kind?.let { putString("mediaType", it) }
+                    }
                 }
                 findNavController().navigate(R.id.detailsFragment, args)
             },
@@ -279,11 +283,14 @@ class MyListFragment : Fragment() {
                             score = item.score,
                             totalEpisodes = item.totalEpisodes,
                             year = item.year,
+                            mediaType = item.mediaType,
+                            metadataProvider = item.resolvedProvider,
+                            isAnime = item.isAnime,
                         )
                         sheet.show(childFragmentManager, "AddToMyList")
                     }
                     1 -> {
-                        viewModel.removeItem(item.mediaId)
+                        viewModel.removeItem(item)
                         Toast.makeText(requireContext(), getString(R.string.my_list_removed_toast), Toast.LENGTH_SHORT).show()
                     }
                 }
