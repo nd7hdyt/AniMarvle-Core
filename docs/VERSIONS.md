@@ -69,5 +69,4 @@ Module layout note: `:source-api`, `:domain` and `:source-sample` are registered
 `android-library` plugin (see `settings.gradle.kts`), reusing AGP 9.4.1's built-in Kotlin support
 instead of applying `org.jetbrains.kotlin.android`.
 
-Acceptance test result: `domain/build/test-results/testDebugUnitTest/TEST-com.animarvle.domain.ResolverAcceptanceTest.xml`
--> `tests="12" failures="0" errors="0"`.
+Unit test result (v0.1.6): `domain/build/test-results/testDebugUnitTest/TEST-com.animarvle.domain.ResolverAcceptanceTest.xml` -> `tests="13" failures="0" errors="0"`; `app/build/test-results/testDebugUnitTest/*.xml` -> `60` tests across 11 suites (`failures="0" errors="0" skipped="0"`).

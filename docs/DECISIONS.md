@@ -2646,3 +2646,22 @@ Following the feature and layout implementations across the app, an audit of int
   - `.\gradlew.bat testDebugUnitTest --no-daemon`: passed (`AnimeClassificationTest`, `MetadataIdentityTest`, `GoogleDriveSyncRepositoryTest`, `ChromeFingerprintInterceptorTest`, `MyListRepositoryTest`, `AudioLanguageInferenceTest`, `HistoryRepositoryTest`, `PlayerViewModelRecoveryTest`, `AppUpdateRepositoryTest`, `ResolverAcceptanceTest`).
   - Verified on connected `SM-A546S` (`R5CW9155X1H`) with live `bcdn` playback and *Adam's Sweet Agony* resolution.
 
+## Decision 55: Sync Identity Alignment, TMDB Kind Guard, Non-Anime Audio Routing & Details Error Recovery (2026-12-05)
+- **Context:**
+  - `MyListItem.uniqueKey` ignored `resolvedProvider`, causing legacy poster-inferred entries and newly saved explicit-provider entries to split across `GoogleDriveSyncRepository.mergeLists` and miss deletion tombstones.
+  - `MetadataRepository.fetchTmdbDetails` fell back to the opposite TMDB endpoint (`tvDetails` ↔ `movieDetails`) without consistently requiring a non-blank `expectedTitle` match.
+  - Live-action movies (such as *Ready Player One*) with `KEY_DEFAULT_DUB = true` received anime `Audio.DUB` requests across `DetailsFragment`, `PlayerFragment`, `TachiyomiAnimeSource`, and `PlayerViewModel`, triggering false `"Dub unavailable — Play SUB"` errors.
+  - Adult anime queries in `AnimarvleStreamSource` skipped language-unfiltered worker retries when direct HentaiMama/HentaiNi resolution failed, hiding SUB-only worker streams.
+  - `DetailsFragment` only toasted on `DetailState.Error` and uncovered an empty `detailsScrollView`, leaving a blank screen without Retry or Back actions.
+  - Portrait vs. landscape subtitle sizing/positioning diverged after orientation transitions, and un-timed extension I/O could stall episode switching.
+- **Resolution:**
+  1. *Sync & List Key Consistency (`MyListItem.kt`, `GoogleDriveSyncRepository.kt`, `MyListRepository.kt`):* Switched `uniqueKey` to `resolvedProvider` and kept newer timestamps deterministically when duplicate entries collapse in `mergeLists`.
+  2. *TMDB Cross-Kind Guard (`MetadataRepository.kt`):* Required `!expectedTitle.isNullOrBlank() && matchesExpected(...)` before accepting an opposite-kind TMDB result and stopped `strictExpected` lookups from falling through to unverified candidates.
+  3. *Non-Anime Audio Guard & Bounded Episode Switching (`DetailsFragment.kt`, `PlayerFragment.kt`, `TachiyomiAnimeSource.kt`, `PlayerViewModel.kt`):* Restricted `KEY_DEFAULT_DUB` routing and `audioUnavailableFallback()` prompts to anime titles, allowed non-anime `TachiyomiAnimeSource` options to fulfill `SUB`/`DUB`/`RAW`, bounded resolver/search I/O via `withBoundedIo`, and unified `applySubtitleAppearance(overrideLandscape)` across orientation changes.
+  4. *Adult Anime Worker Retry (`AnimarvleStreamSource.kt`):* Extracted `buildWorkerStreamAttemptUrls` so adult anime retains a language-unfiltered retry (`adult=1&type=hentai` without `&lang=`) while still omitting `tmdb`/`year`.
+  5. *Details Error Recovery UI (`fragment_details.xml`, `DetailsFragment.kt`, `strings.xml`):* Added persistent `errorStateContainer` with Retry (`viewModel.load()`) and Back actions.
+- **Verification:**
+  - `.\gradlew.bat testDebugUnitTest assembleDebug --no-daemon`: `73` tests passing (`60` in `:app`, `13` in `:domain`, `0` failed, `0` skipped) and all 4 debug APKs assembled (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `universal`).
+  - `node --check serverless-worker/worker.js` passed and live worker deployed to `https://animarvle-edge.grandfootball21.workers.dev` with `proxySigningMode: hmac-env-secret`.
+  - Live `SM-A546S` (`R5CW9155X1H`) smoke tests verified Details offline Retry/Back recovery, non-anime *Ready Player One* playback with `default_dub = true`, TMDB TV/Movie isolation (`1396` & `550`), and My List save/remove tombstones.
+

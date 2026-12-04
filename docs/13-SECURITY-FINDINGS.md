@@ -236,7 +236,7 @@ An external security and architecture code review identified 13 high- and medium
 - **Issue:** Numeric IDs from AniList and TMDB can collide (e.g. ID 550 for both an anime and a movie), and TMDB anime/hentai entries saved with `mediaType = "ANIME"` could still route to AniList or cross-collide.
 - **Action Applied:**
   - Added `MetadataIdentity` (`ANILIST` vs `TMDB`) alongside `mediaType` (`MOVIE` / `TV` / `ANIME`) and `isAnime` classification.
-  - Updated `MyListItem.uniqueKey` to `"$normProvider:$keyType:$mediaId"` when `metadataProvider` is set (keeping `"${mediaType?.uppercase() ?: "UNKNOWN"}:$mediaId"` for legacy items).
+  - Updated `MyListItem.uniqueKey` to use `resolvedProvider` (`"$normProvider:$keyType:$mediaId"` when an explicit provider or indisputable poster/format evidence resolves `ANILIST` or `TMDB`, keeping `"${mediaType?.uppercase() ?: "UNKNOWN"}:$mediaId"` when unresolved) so legacy and updated forms share identical sync and tombstone keys.
   - Propagated `metadataProvider`, TMDB kind, and `isAnime` across details, bottom sheets, history, and fragment navigation; ambiguous legacy items require verified `isTitleMatch` matching in `MetadataRepository.detailsByIdentity(...)`.
   - Keyed sync merging, repository lookups/removals, and tombstones by provider-scoped keys.
 
