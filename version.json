@@ -2,25 +2,25 @@
   "version_code": 7,
   "version_name": "0.1.6",
   "apk_url": "https://github.com/nd7hdyt/AniMarvle/releases/download/v0.1.6/Animarvle-Android-universal.apk",
-  "sha256": "",
+  "sha256": "1f7f5e1c7cd47b590cb7f1630cc516e7bfcbc42bac1941a91626c1b91d034089",
   "release_notes": "🚀 v0.1.6 Metadata Identity Isolation, Subtitle & Player Recovery, and Sync Hardening\n• Metadata Identity & Sync: Separated ANILIST/TMDB provider, TV/Movie kind, and isAnime across My List, Google Drive sync, History, Search, Schedule, and Details; aligned MyListItem uniqueKey with poster/format inference so legacy items deduplicate and honor tombstones\n• Playback & Non-Anime Routing: Fixed non-anime movies (e.g. Ready Player One) triggering anime 'Dub unavailable — Play SUB' errors when Default Dub is enabled; added structured DUB→SUB fallback and adult anime SUB-only worker retry\n• Subtitle Pipeline & Layout: Fixed portrait/landscape subtitle sizing & positioning consistency, filtered preview/thumbnail VTT tracks, attached subtitles directly to MediaItem/CineSrc fetches, and added bounded I/O timeouts\n• TMDB Collision & Details Recovery: Guarded TMDB cross-kind fallback against title/kind collisions and added a persistent Retry/Back error screen on Details lookup failures\n• Edge Worker & CDN Security: Added direct-only bcdn playback preservation, HMAC-SHA256 signed proxy routes (PROXY_SECRET), SSRF domain allowlisting, and direct HentaiNi fallback",
   "github_url": "https://github.com/nd7hdyt/AniMarvle/releases/tag/v0.1.6",
   "architectures": {
     "arm64-v8a": {
       "apk_url": "https://github.com/nd7hdyt/AniMarvle/releases/download/v0.1.6/Animarvle-Android-arm64-v8a.apk",
-      "sha256": ""
+      "sha256": "638ef5ca71044be202b286206c16010631beb042ce18e21f51536ef7c0c3d3fd"
     },
     "armeabi-v7a": {
       "apk_url": "https://github.com/nd7hdyt/AniMarvle/releases/download/v0.1.6/Animarvle-Android-armeabi-v7a.apk",
-      "sha256": ""
+      "sha256": "24bc80b7b8da7b2570b658e81884cee48ab8e22aea695b6489339164cd56ac95"
     },
     "x86_64": {
       "apk_url": "https://github.com/nd7hdyt/AniMarvle/releases/download/v0.1.6/Animarvle-Android-x86_64.apk",
-      "sha256": ""
+      "sha256": "5e643f6ca701144605055694e9fb0995cc051eb5f66cc91f91b202e55c284c8d"
     },
     "universal": {
       "apk_url": "https://github.com/nd7hdyt/AniMarvle/releases/download/v0.1.6/Animarvle-Android-universal.apk",
-      "sha256": ""
+      "sha256": "1f7f5e1c7cd47b590cb7f1630cc516e7bfcbc42bac1941a91626c1b91d034089"
     }
   }
 }
