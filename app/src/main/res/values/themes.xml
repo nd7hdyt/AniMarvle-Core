@@ -3,7 +3,7 @@
     <!-- Base theme: colours come from attrs so a palette overlay can swap them. -->
     <style name="Theme.Animarvle" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/accent</item>
-        <item name="colorOnPrimary">#000000</item>
+        <item name="colorOnPrimary">@color/on_accent</item>
         <item name="colorSurface">@color/surface</item>
         <item name="colorSurfaceVariant">@color/surface_variant</item>
         <item name="colorOnSurface">@color/on_bg</item>
@@ -12,6 +12,8 @@
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:fontFamily">@font/app_sans</item>
+        <item name="fontFamily">@font/app_sans</item>
     </style>
 
     <!-- Palette overlays, applied at runtime by AppTheme. -->
@@ -53,6 +55,8 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:backgroundDimAmount">0.20</item>
+        <item name="android:fontFamily">@font/app_sans</item>
+        <item name="fontFamily">@font/app_sans</item>
         <item name="android:windowAnimationStyle">@style/Animation.Animarvle.FloatingCard</item>
     </style>
 

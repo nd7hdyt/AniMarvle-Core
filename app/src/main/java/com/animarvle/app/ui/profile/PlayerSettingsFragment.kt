@@ -81,10 +81,12 @@ class PlayerSettingsFragment : Fragment() {
 
         // Audio preference (SUB vs DUB)
         var isDub = prefs.getBoolean(KEY_DEFAULT_DUB, false)
-        val activeBg = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
-        val inactiveBg = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#2C2C2E"))
-        val activeTextColor = android.graphics.Color.BLACK
-        val inactiveTextColor = android.graphics.Color.WHITE
+        val activeBg = android.content.res.ColorStateList.valueOf(
+            com.animarvle.app.ui.theme.AppTheme.accent(requireContext())
+        )
+        val inactiveBg = android.content.res.ColorStateList.valueOf(android.graphics.Color.parseColor("#1D1D24"))
+        val activeTextColor = android.graphics.Color.parseColor("#141006")
+        val inactiveTextColor = android.graphics.Color.parseColor("#F8F8FA")
 
         fun updateAudioButtons() {
             if (isDub) {

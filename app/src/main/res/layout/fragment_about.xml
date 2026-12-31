@@ -4,7 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000"
+    android:background="@color/bg"
     android:orientation="vertical">
 
     <!-- Status bar spacer driven dynamically by statusBars().top -->

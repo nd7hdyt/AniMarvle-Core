@@ -74,7 +74,7 @@ class SeasonSelectorBottomSheet(
                 textSize = 16f
                 gravity = Gravity.CENTER
                 setTextColor(
-                    if (isSelected) Color.parseColor("#00E5B8") else Color.parseColor("#E6FFFFFF")
+                    if (isSelected) com.animarvle.app.ui.theme.AppTheme.accent(requireContext()) else Color.parseColor("#E6FFFFFF")
                 )
                 setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
                 layoutParams = LinearLayout.LayoutParams(

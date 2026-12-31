@@ -38,7 +38,7 @@
             android:paddingStart="8dp"
             android:paddingEnd="0dp"
             android:text="See all"
-            android:textColor="#00E5FF"
+            android:textColor="@color/accent"
             android:textSize="13.5sp"
             android:textStyle="bold" />
     </RelativeLayout>

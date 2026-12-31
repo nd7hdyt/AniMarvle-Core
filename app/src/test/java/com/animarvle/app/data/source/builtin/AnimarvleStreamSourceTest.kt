@@ -62,4 +62,56 @@ class AnimarvleStreamSourceTest {
         assertFalse(attempts[2].contains("&lang="))
         assertFalse(attempts[2].contains("adult=1"))
     }
+
+    @Test
+    fun isInvalidPlaceholderStreamUrlRejectsPoisonedHtmlLinksAndAllowsRealCdns() {
+        assertTrue(
+            AnimarvleStreamSource.isInvalidPlaceholderStreamUrl(
+                "https://www.fzmovies.cms/movie-Dune: Part Three_720P-.html/season-0/episode-0-r480P",
+            ),
+        )
+        assertTrue(
+            AnimarvleStreamSource.isInvalidPlaceholderStreamUrl(
+                "https://www.fzmovies.net/movie-The%20Dark%20Knight--hmp4.htm?s=720p",
+            ),
+        )
+        assertTrue(
+            AnimarvleStreamSource.isInvalidPlaceholderStreamUrl(
+                "https://ailok.pe/info/Avatar-480P-h265",
+            ),
+        )
+        assertFalse(
+            AnimarvleStreamSource.isInvalidPlaceholderStreamUrl(
+                "https://bcdnxw.hakunaymatata.com/resource/1941ed42586b28faad32f8f3811ace9d.mp4?sign=e21d1cad&t=1797721498",
+            ),
+        )
+        assertFalse(
+            AnimarvleStreamSource.isInvalidPlaceholderStreamUrl(
+                "https://animarvle-edge.grandfootball21.workers.dev/proxy/m3u8?url=https%3A%2F%2Fcdn.example.com%2Fmaster.m3u8",
+            ),
+        )
+        assertFalse(
+            AnimarvleStreamSource.isInvalidPlaceholderStreamUrl(
+                "https://videm.buzz/_stream?id=5172aaa42c7c1c491f78e9199d27aa69",
+            ),
+        )
+    }
+
+    @Test
+    fun parseVidemServerLanguageAndHeadersHandleMultiAudioAndReferer() {
+        val (explicitHi, langHi) = AnimarvleStreamSource.parseVidemServerLanguage("Server VRH1-Hindi", "en")
+        assertTrue(explicitHi)
+        assertEquals("Hindi", langHi)
+
+        val (explicitSwm, langSwm) = AnimarvleStreamSource.parseVidemServerLanguage("Server SWM1-English 2", "ja")
+        assertTrue(explicitSwm)
+        assertEquals("English", langSwm)
+
+        val (explicitFallback, langFallback) = AnimarvleStreamSource.parseVidemServerLanguage("Server SWC1", "ja")
+        assertFalse(explicitFallback)
+        assertEquals("Japanese", langFallback)
+
+        val headers = AnimarvleStreamSource.buildHeadersForUrl("https://videm.buzz/_stream?id=abc123")
+        assertEquals("https://videm.buzz/", headers["Referer"])
+    }
 }

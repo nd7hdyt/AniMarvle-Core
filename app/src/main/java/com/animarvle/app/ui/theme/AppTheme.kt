@@ -9,19 +9,22 @@ object AppTheme {
     const val PALETTE_GREEN = "green"
     const val PALETTE_CYAN = "cyan"
 
+    private val AMBER_GOLD = Color.parseColor("#F5B82E")
+    private val MUTED_SLATE = Color.parseColor("#9898A6")
+
     fun palette(context: Context): String = PALETTE_CYAN
 
     fun overlayFor(context: Context): Int = R.style.Theme_Animarvle
 
-    fun nameFor(palette: String): String = "AniVortex OLED Black"
+    fun nameFor(palette: String): String = "PhonoFilm Amber & Obsidian"
 
-    fun colorFor(palette: String): Int = Color.WHITE
+    fun colorFor(palette: String): Int = AMBER_GOLD
 
-    fun accent(context: Context): Int = Color.WHITE
+    fun accent(context: Context): Int = AMBER_GOLD
 
-    fun muted(context: Context): Int = Color.parseColor("#9E9E9E")
+    fun muted(context: Context): Int = MUTED_SLATE
 
     fun setPalette(context: Context, palette: String) {
-        // Locked to AniVortex OLED Black theme
+        // Locked to PhonoFilm Amber & Obsidian theme on this branch
     }
 }

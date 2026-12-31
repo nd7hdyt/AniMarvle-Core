@@ -125,7 +125,7 @@
                 android:layout_height="54dp"
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_edit_text_card"
-                android:fontFamily="sans-serif-medium"
+                android:fontFamily="@font/plus_jakarta_sans_medium"
                 android:hint="@string/profile_display_name"
                 android:imeOptions="actionDone"
                 android:inputType="textPersonName"

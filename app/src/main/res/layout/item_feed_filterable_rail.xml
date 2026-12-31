@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:paddingTop="14dp"
-    android:paddingBottom="16dp">
+    android:paddingTop="10dp"
+    android:paddingBottom="6dp">
 
     <!-- Rail Header -->
     <RelativeLayout
@@ -13,7 +14,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingHorizontal="16dp"
-        android:paddingBottom="10dp">
+        android:paddingBottom="14dp">
 
         <!-- Clickable Title + Chevron to Search -->
         <LinearLayout
@@ -43,7 +44,7 @@
                 android:layout_height="wrap_content"
                 android:paddingStart="6dp"
                 android:text="›"
-                android:textColor="#80FFFFFF"
+                android:textColor="@color/accent"
                 android:textSize="20sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -59,7 +60,7 @@
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingHorizontal="12dp"
-            android:paddingVertical="6dp">
+            android:paddingVertical="5dp">
 
             <TextView
                 android:id="@+id/tvSelectedFilter"
@@ -68,20 +69,19 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:maxWidth="140dp"
-                android:textColor="#F0FFFFFF"
+                android:textColor="@color/on_bg"
                 android:textSize="13sp"
                 android:textStyle="bold"
                 tools:text="Adventure" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/tvDropdownIcon"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingStart="5dp"
-                android:text="⌃"
-                android:textColor="#B3FFFFFF"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:layout_marginStart="5dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_chevron_down"
+                app:tint="@color/on_bg_muted" />
         </LinearLayout>
     </RelativeLayout>
 
@@ -129,7 +129,7 @@
         android:layout_height="2dp"
         android:layout_marginBottom="4dp"
         android:indeterminate="true"
-        android:indeterminateTint="#00E5FF"
+        android:indeterminateTint="@color/accent"
         android:visibility="gone"
         tools:visibility="visible" />
 

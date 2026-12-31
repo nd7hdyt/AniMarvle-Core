@@ -9,10 +9,10 @@
     android:clickable="true"
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
-    app:cardBackgroundColor="#1A1B22"
+    app:cardBackgroundColor="@color/surface"
     app:cardCornerRadius="16dp"
     app:cardElevation="0dp"
-    app:strokeColor="#1AFFFFFF"
+    app:strokeColor="@color/stroke_subtle"
     app:strokeWidth="1dp">
 
     <ImageView

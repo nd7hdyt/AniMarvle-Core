@@ -48,7 +48,7 @@
                 android:id="@+id/carouselProgressFill"
                 android:layout_width="18dp"
                 android:layout_height="match_parent"
-                android:background="#FFFFFF" />
+                android:background="@color/accent" />
         </FrameLayout>
 
         <TextView

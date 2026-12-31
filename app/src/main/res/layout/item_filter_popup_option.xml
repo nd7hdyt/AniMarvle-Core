@@ -17,7 +17,7 @@
         android:layout_centerVertical="true"
         android:layout_toStartOf="@id/ivOptionCheck"
         android:ellipsize="end"
-        android:fontFamily="sans-serif"
+        android:fontFamily="@font/app_sans"
         android:maxLines="1"
         android:textColor="#FFFFFF"
         android:textSize="15sp" />

@@ -4,7 +4,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000">
+    android:background="@color/bg">
 
     <!-- Layer 0: Pinned High-Res Hero Backdrop & Bottom Scrim (Stays fixed as content scrolls) -->
     <FrameLayout
@@ -70,7 +70,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="-40dp"
-                android:background="#000000"
+                android:background="@color/bg"
                 android:orientation="vertical"
                 android:paddingHorizontal="16dp"
                 android:paddingBottom="24dp">
@@ -133,17 +133,17 @@
                     android:layout_marginTop="16dp"
                     android:layout_marginBottom="6dp"
                     android:text="Play"
-                    android:textColor="#000000"
+                    android:textColor="@color/on_accent"
                     android:textSize="15sp"
                     android:textStyle="bold"
                     android:paddingHorizontal="24dp"
                     android:paddingVertical="0dp"
-                    app:backgroundTint="#FFFFFF"
+                    app:backgroundTint="@color/accent"
                     app:cornerRadius="24dp"
                     app:icon="@drawable/ic_play_arrow"
                     app:iconGravity="textStart"
                     app:iconSize="20dp"
-                    app:iconTint="#000000" />
+                    app:iconTint="@color/on_accent" />
 
                 <!-- Dynamic Series Block (Hidden for Movies) -->
                 <LinearLayout
@@ -446,7 +446,7 @@
         android:id="@+id/errorStateContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#000000"
+        android:background="@color/bg"
         android:clickable="true"
         android:focusable="true"
         android:gravity="center"
@@ -490,11 +490,11 @@
                 android:background="@drawable/bg_button_error_retry"
                 android:drawableStart="@drawable/ic_refresh"
                 android:drawablePadding="8dp"
-                android:drawableTint="#000000"
+                android:drawableTint="@color/on_accent"
                 android:gravity="center"
                 android:paddingHorizontal="24dp"
                 android:text="@string/action_retry"
-                android:textColor="#000000"
+                android:textColor="@color/on_accent"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 

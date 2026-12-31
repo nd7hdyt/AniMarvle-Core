@@ -47,9 +47,12 @@
 
                 <ImageView
                     android:id="@+id/navIconHome"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
+                    android:layout_width="48dp"
+                    android:layout_height="28dp"
+                    android:background="@drawable/bg_nav_icon_pill"
                     android:contentDescription="@string/nav_home"
+                    android:paddingHorizontal="13dp"
+                    android:paddingVertical="3dp"
                     android:src="@drawable/ic_nav_home"
                     app:tint="#FFFFFF" />
 
@@ -58,7 +61,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:fontFamily="sans-serif-medium"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:includeFontPadding="false"
                     android:text="@string/nav_home"
                     android:textColor="#FFFFFF"
@@ -88,9 +91,11 @@
 
                 <ImageView
                     android:id="@+id/navIconSchedule"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
+                    android:layout_width="48dp"
+                    android:layout_height="28dp"
                     android:contentDescription="@string/nav_schedule"
+                    android:paddingHorizontal="13dp"
+                    android:paddingVertical="3dp"
                     android:src="@drawable/ic_nav_schedule"
                     app:tint="#D9FFFFFF" />
 
@@ -99,7 +104,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:fontFamily="sans-serif-medium"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:includeFontPadding="false"
                     android:text="@string/nav_schedule"
                     android:textColor="#E6FFFFFF"
@@ -128,9 +133,11 @@
 
                 <ImageView
                     android:id="@+id/navIconMyList"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
+                    android:layout_width="48dp"
+                    android:layout_height="28dp"
                     android:contentDescription="@string/nav_my_list"
+                    android:paddingHorizontal="13dp"
+                    android:paddingVertical="3dp"
                     android:src="@drawable/ic_nav_mylist"
                     app:tint="#D9FFFFFF" />
 
@@ -139,7 +146,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:fontFamily="sans-serif-medium"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:includeFontPadding="false"
                     android:text="@string/nav_my_list"
                     android:textColor="#E6FFFFFF"
@@ -168,9 +175,11 @@
 
                 <ImageView
                     android:id="@+id/navIconDownload"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
+                    android:layout_width="48dp"
+                    android:layout_height="28dp"
                     android:contentDescription="@string/nav_download"
+                    android:paddingHorizontal="13dp"
+                    android:paddingVertical="3dp"
                     android:src="@drawable/ic_nav_download"
                     app:tint="#D9FFFFFF" />
 
@@ -179,7 +188,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:fontFamily="sans-serif-medium"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:includeFontPadding="false"
                     android:text="@string/nav_download"
                     android:textColor="#E6FFFFFF"
@@ -208,9 +217,11 @@
 
                 <ImageView
                     android:id="@+id/navIconProfile"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
+                    android:layout_width="48dp"
+                    android:layout_height="28dp"
                     android:contentDescription="@string/nav_profile"
+                    android:paddingHorizontal="13dp"
+                    android:paddingVertical="3dp"
                     android:src="@drawable/ic_nav_profile"
                     app:tint="#D9FFFFFF" />
 
@@ -219,7 +230,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:fontFamily="sans-serif-medium"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:includeFontPadding="false"
                     android:text="@string/nav_profile"
                     android:textColor="#E6FFFFFF"

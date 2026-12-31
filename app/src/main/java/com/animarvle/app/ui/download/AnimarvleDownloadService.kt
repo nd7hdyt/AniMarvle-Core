@@ -85,7 +85,7 @@ class AnimarvleDownloadService : DownloadService(
         )
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_download)
+            .setSmallIcon(R.drawable.ic_download_notification)
             .setContentIntent(contentIntent)
             .setOngoing(activeDownload?.state == Download.STATE_DOWNLOADING)
             .setOnlyAlertOnce(true)

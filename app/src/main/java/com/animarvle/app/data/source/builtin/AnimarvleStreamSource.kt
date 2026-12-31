@@ -19,6 +19,8 @@ import com.animarvle.sourceapi.StreamKind
 import com.animarvle.sourceapi.SubFormat
 import com.animarvle.sourceapi.SubtitleTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -27,6 +29,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Built-in Cloudflare Worker Edge Relay Source (AniVortex-style HLS Architecture).
@@ -339,6 +342,21 @@ class AnimarvleStreamSource(
             }
         }
 
+        // Try videm direct resolution before falling back to the worker
+        if (serverList.isEmpty() && tmdbId.isNotBlank()) {
+            val videmOpts = resolveVidemDirect(
+                tmdbId = tmdbId,
+                mediaType = mediaType,
+                season = season,
+                epNum = epNum,
+                reqLang = reqLang,
+            )
+            if (videmOpts.isNotEmpty()) {
+                serverList.addAll(videmOpts)
+                resolvedType = mediaType.ifBlank { "movie" }
+            }
+        }
+
         if (serverList.isEmpty()) {
             for (tryType in typesToTry) {
             val queryAttempts = buildWorkerStreamAttemptUrls(
@@ -516,6 +534,21 @@ class AnimarvleStreamSource(
                     serverList.addAll(directHN)
                     resolvedType = "hentai"
                 }
+            }
+        }
+
+        // Final videm fallback before throwing
+        if (serverList.isEmpty() && tmdbId.isNotBlank()) {
+            val videmOpts = resolveVidemDirect(
+                tmdbId = tmdbId,
+                mediaType = mediaType,
+                season = season,
+                epNum = epNum,
+                reqLang = reqLang,
+            )
+            if (videmOpts.isNotEmpty()) {
+                serverList.addAll(videmOpts)
+                resolvedType = mediaType.ifBlank { "movie" }
             }
         }
 
@@ -918,11 +951,383 @@ class AnimarvleStreamSource(
         return null
     }
 
+    /**
+     * Resolves a videm.buzz stream by:
+     * 1. Fetching the embed page (browser headers required) to extract the signed Q token
+     * 2. Calling api.php?a=sources with the Q parameters to get the server list
+     * 3. Calling api.php?a=play with the Kx signature to get an encrypted stream URL
+     * 4. Decrypting the response with lkDec/lkOpen to get the real stream URL
+     *
+     * All requests must come from the same IP (tokens are IP-bound).
+     */
+    private suspend fun resolveVidemDirect(
+        tmdbId: String,
+        mediaType: String,
+        season: String,
+        epNum: String,
+        reqLang: String,
+    ): List<ServerOption> = withContext(Dispatchers.IO) {
+        if (tmdbId.isBlank()) return@withContext emptyList()
+
+        val type = if (mediaType.equals("tv", ignoreCase = true)) "tv" else "movie"
+        val embedPath = if (type == "tv") {
+            "/embed/tv/$tmdbId/$season/$epNum"
+        } else {
+            "/embed/movie/$tmdbId"
+        }
+
+        // Try both domains; videm.cc 302-redirects to videm.buzz
+        val embedUrls = listOf("https://videm.cc$embedPath", "https://videm.buzz$embedPath")
+
+        for (embedUrl in embedUrls) {
+            val page = fetchVidemPage(embedUrl) ?: continue
+            val q = parseVidemQ(page) ?: continue
+
+            // Build qs for the sources endpoint
+            val qs = "type=${q.type}&id=${URLEncoder.encode(q.id, "UTF-8")}" +
+                "&s=${q.s}&e=${q.e}&t=${URLEncoder.encode(q.t, "UTF-8")}"
+
+            val sourcesUrl = "https://videm.buzz/api.php?a=sources&$qs"
+            val sourcesReq = Request.Builder()
+                .url(sourcesUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Referer", embedUrl)
+                .header("Origin", "https://videm.buzz")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Accept", "application/json, text/plain, */*")
+                .build()
+
+            val sourcesBody = runCatching {
+                http.newCall(sourcesReq).execute().use { if (it.isSuccessful) it.body?.string() else null }
+            }.getOrNull() ?: continue
+
+            val servers = runCatching { JSONObject(sourcesBody).optJSONArray("servers") }.getOrNull() ?: continue
+            if (servers.length() == 0) continue
+
+            val playCounter = AtomicInteger(0)
+
+            // Mint play URLs in small batches to avoid tripping the API's rate limit
+            val results = mutableListOf<ServerOption>()
+            for (batch in (0 until servers.length()).chunked(4)) {
+                val batchResults = batch.map { idx ->
+                    async {
+                        val srv = servers.optJSONObject(idx) ?: return@async null
+                        val ref = srv.optString("ref", "")
+                        if (ref.isBlank()) return@async null
+
+                        val srvName = srv.optString("name", srv.optString("server", "Server"))
+                        val srvLang = srv.optString("lang", "").ifBlank { srv.optString("dl", "") }
+                        // Quality is embedded in the name, e.g. "Server XPT1 · 1080p" or "Server VNZ-English · MP4"
+                        val srvQuality = Regex("""(\d{3,4}p)""", RegexOption.IGNORE_CASE)
+                            .find(srvName)?.groupValues?.get(1)?.uppercase()
+                            ?: if (srvName.contains("MP4", ignoreCase = true)) "MP4" else "HD"
+
+                        val stream = mintVidemPlay(ref, q, embedUrl, playCounter) ?: return@async null
+                        val (streamUrl, streamKind) = stream
+
+                        val (explicitLang, langCode) = parseVidemServerLanguage(srvName, srvLang)
+                        val audioLanguage = when {
+                            explicitLang -> langCode
+                            langCode.isNotBlank() -> langCode
+                            else -> "English"
+                        }
+
+                        ServerOption(
+                            key = "videm:$idx|$srvQuality|$streamKind|$streamUrl",
+                            label = srvName,
+                            hint = listOf(srvQuality, audioLanguage).filter { it.isNotBlank() }.joinToString(" · "),
+                            audioLanguage = audioLanguage,
+                        )
+                    }
+                }.awaitAll()
+                results.addAll(batchResults.filterNotNull())
+            }
+
+            if (results.isNotEmpty()) {
+                // Filter out placeholder/dead URLs
+                val valid = results.filter { !isInvalidPlaceholderStreamUrl(it.key.substringAfterLast("|")) }
+                if (valid.isNotEmpty()) return@withContext valid
+            }
+        }
+        emptyList()
+    }
+
+    /** Fetches the videm embed page with full browser headers (required for 200). */
+    private fun fetchVidemPage(url: String): String? {
+        // videm returns 403 on /embed/ without a Referer; the embed URL itself is accepted
+        // and survives the videm.cc -> videm.buzz redirect.
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", url)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Sec-Fetch-Site", "none")
+            .header("Sec-Fetch-Mode", "navigate")
+            .header("Sec-Fetch-Dest", "document")
+            .header("Sec-Fetch-User", "?1")
+            .header("Upgrade-Insecure-Requests", "1")
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null }
+        }.getOrNull()
+    }
+
+    /** Parsed Q object from the videm embed page. */
+    private data class VidemQ(
+        val type: String,
+        val id: String,
+        val s: String,
+        val e: String,
+        val t: String,
+        val kz: String,
+        val kn: String,
+    )
+
+    /** Extracts the Q object (type/id/s/e/t) and standalone Kn/Kz from the embed page HTML. */
+    private fun parseVidemQ(html: String): VidemQ? {
+        // Q = {"type":"movie","id":"tt1375666","s":0,"e":0,"t":"...","ap":false,"ssr":{...}}
+        val qRegex = Regex(
+            """var\s+Q\s*=\s*\{"type"\s*:\s*"([^"]+)","id"\s*:\s*"([^"]+)","s"\s*:\s*(\d+),"e"\s*:\s*(\d+),"t"\s*:\s*"([^"]+)"""",
+        )
+        val qMatch = qRegex.find(html) ?: return null
+
+        // Kn="...",Kz="...",Ki=0; — standalone vars after the Kx function
+        val knKzRegex = Regex("""Kn\s*=\s*"([^"]+)"\s*,\s*Kz\s*=\s*"([^"]+)"""")
+        val knKzMatch = knKzRegex.find(html) ?: return null
+
+        return VidemQ(
+            type = qMatch.groupValues[1],
+            id = qMatch.groupValues[2],
+            s = qMatch.groupValues[3],
+            e = qMatch.groupValues[4],
+            t = qMatch.groupValues[5],
+            kz = knKzMatch.groupValues[2],
+            kn = knKzMatch.groupValues[1],
+        )
+    }
+
+    /**
+     * Calls api.php?a=play with the Kx signature and decrypts the response.
+     * Returns the decrypted stream URL and kind (mp4/hls), or null on failure.
+     */
+    private fun mintVidemPlay(
+        ref: String,
+        q: VidemQ,
+        embedUrl: String,
+        counter: AtomicInteger,
+    ): Pair<String, String>? {
+        val i = counter.incrementAndGet().toString(36)
+        val tail16 = ref.takeLast(16)
+        val sigInput = "${q.kn}|$i|$tail16"
+        val sig = videmKx(sigInput)
+        val qParam = "$i.${videmBase36(sig)}"
+        val zParam = q.kz
+
+        val playUrl = "https://videm.buzz/api.php?a=play" +
+            "&v=${URLEncoder.encode(ref, "UTF-8")}" +
+            "&t=${URLEncoder.encode(q.t, "UTF-8")}" +
+            "&z=${URLEncoder.encode(zParam, "UTF-8")}" +
+            "&q=${URLEncoder.encode(qParam, "UTF-8")}"
+
+        // The endpoint occasionally drops the first connection — retry once.
+        repeat(2) { attempt ->
+            if (attempt > 0) Thread.sleep(500)
+            val req = Request.Builder()
+                .url(playUrl)
+                .header("User-Agent", USER_AGENT)
+                .header("Referer", embedUrl)
+                .header("Origin", "https://videm.buzz")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .header("Accept", "application/json, text/plain, */*")
+                .build()
+
+            val body = runCatching {
+                http.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null }
+            }.getOrNull() ?: return@repeat
+
+            // Response is {"d":"<encrypted>"} — decrypt with lkDec + lkOpen
+            val d = runCatching { JSONObject(body).optString("d", "") }.getOrNull()
+            if (d.isNullOrBlank()) return@repeat
+
+            val decrypted = videmLkOpen(d, q.kn, i) ?: return@repeat
+            // decrypted is JSON: {"url":"...","type":"mp4"|"hls"}
+            val json = runCatching { JSONObject(decrypted) }.getOrNull() ?: return@repeat
+            val rawUrl = json.optString("url", "")
+            if (rawUrl.isBlank()) return@repeat
+            val kind = if (json.optString("type", "").equals("hls", ignoreCase = true) ||
+                rawUrl.contains(".m3u8")
+            ) "hls" else "mp4"
+            // Relative URLs like /_stream?id=... resolve against the API origin
+            val absUrl = when {
+                rawUrl.startsWith("http://") || rawUrl.startsWith("https://") -> rawUrl
+                rawUrl.startsWith("/") -> "https://videm.buzz$rawUrl"
+                else -> return@repeat
+            }
+            return absUrl to kind
+        }
+        return null
+    }
+
+    /**
+     * Kx hash function ported from the videm embed page JS.
+     * Returns a UInt32 hash of the input string.
+     */
+    private fun videmKx(s: String): Long {
+        var h = 3612363024L
+        for (ch in s) {
+            h = h xor ch.code.toLong()
+            val u = h and 0xFFFFFFFFL
+            h = h xor (u ushr 13)
+            val u2 = h and 0xFFFFFFFFL
+            h = ((u2 shl 25) or (u2 ushr 7)) and 0xFFFFFFFFL
+            val u3 = h and 0xFFFFFFFFL
+            h = h xor (u3 ushr 20)
+            h = (h * 1297990259L) and 0xFFFFFFFFL
+            h = (h + 3210043250L) and 0xFFFFFFFFL
+            h = (h + 3570306551L) and 0xFFFFFFFFL
+            val k = 3692033725L
+            h = (h * k) and 0xFFFFFFFFL
+        }
+        return h and 0xFFFFFFFFL
+    }
+
+    /** Converts a UInt32 to base36 string (lowercase). */
+    private fun videmBase36(n: Long): String {
+        val digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+        var v = n
+        if (v == 0L) return "0"
+        val sb = StringBuilder()
+        while (v > 0) {
+            sb.insert(0, digits[(v % 36).toInt()])
+            v /= 36
+        }
+        return sb.toString()
+    }
+
+    /**
+     * lkDec: custom base64 decode (standard alphabet, no padding).
+     * Returns raw bytes.
+     */
+    private fun videmLkDec(s: String): ByteArray {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val out = java.io.ByteArrayOutputStream()
+        var w = 0
+        var n = 0
+        for (ch in s) {
+            val c = alphabet.indexOf(ch)
+            if (c < 0) continue
+            w = ((w shl 6) or c) and 0xFFFF
+            n += 6
+            if (n > 7) {
+                n -= 8
+                out.write((w ushr n) and 0xFF)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    /**
+     * lkOpen: XOR-decrypts the lkDec output using a PRNG seeded from Kx(kn|i|x).
+     * Returns the decrypted string, or null on failure.
+     */
+    private fun videmLkOpen(encrypted: String, kn: String, i: String): String? {
+        val bytes = videmLkDec(encrypted)
+        if (bytes.isEmpty()) return null
+        var s = videmKx("$kn|$i|x")
+        if (s == 0L) s = 1L
+        val sb = StringBuilder(bytes.size)
+        for (b in bytes) {
+            // xorshift32 step
+            var si = s
+            si = si xor ((si shl 13) and 0xFFFFFFFFL)
+            si = si xor (si ushr 17)
+            si = si xor ((si shl 5) and 0xFFFFFFFFL)
+            s = si and 0xFFFFFFFFL
+            sb.append((b.toInt() xor (si and 0xFF).toInt()).toChar())
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Parses the language from a videm server name like "Server VRH1-Hindi" or "Server VNZ-English".
+     * Returns (explicitLangFound, languageCode).
+     */
     companion object {
         private const val TAG = "AnimarvleStreamSource"
         const val DEFAULT_WORKER_URL = "https://animarvle-edge.grandfootball21.workers.dev"
         const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         private const val MAX_CACHE_ENTRIES = 100
+
+        /**
+         * Parses the language from a videm server name like "Server VRH1-Hindi" or "Server VNZ-English".
+         * Returns (explicitLangFound, languageCode).
+         */
+        fun parseVidemServerLanguage(serverName: String, fallbackLang: String): Pair<Boolean, String> {
+            // Language after a dash: "Server VRH1-Hindi" -> "Hindi", "Server SWM1-English 2" -> "English"
+            val dashMatch = Regex("""[-–—]\s*([A-Za-z]{3,})""").find(serverName)
+            if (dashMatch != null) {
+                val lang = dashMatch.groupValues[1].trim()
+                if (lang.isNotBlank() && !lang.equals("Server", ignoreCase = true)) {
+                    return true to lang
+                }
+            }
+            // Language in parentheses: "Server XPT1 (English)" -> "English"
+            val parenMatch = Regex("""\(([A-Za-z]{3,})\)""").find(serverName)
+            if (parenMatch != null) {
+                return true to parenMatch.groupValues[1].trim()
+            }
+            // Fallback: map common language codes to display names
+            val normalized = fallbackLang.trim()
+            if (normalized.isBlank()) return false to "English"
+            val mapped = when (normalized.lowercase()) {
+                "ja", "jp" -> "Japanese"
+                "en" -> "English"
+                "hi" -> "Hindi"
+                "es" -> "Spanish"
+                "fr" -> "French"
+                "ru" -> "Russian"
+                "uk" -> "Ukrainian"
+                "ta" -> "Tamil"
+                "te" -> "Telugu"
+                "ml" -> "Malayalam"
+                "kn" -> "Kannada"
+                "bn" -> "Bengali"
+                "mr" -> "Marathi"
+                "ar" -> "Arabic"
+                "ko" -> "Korean"
+                "zh" -> "Chinese"
+                "pt" -> "Portuguese"
+                "de" -> "German"
+                "it" -> "Italian"
+                "tr" -> "Turkish"
+                "pl" -> "Polish"
+                "nl" -> "Dutch"
+                "fil", "tl" -> "Filipino"
+                "id" -> "Indonesian"
+                "vi" -> "Vietnamese"
+                "th" -> "Thai"
+                else -> normalized
+            }
+            return false to mapped
+        }
+
+        /**
+         * Detects placeholder / dead stream URLs that some resolvers emit.
+         * These are HTML error pages or dead-site links, not real streams.
+         * Real CDNs (hakunaymatata, worker /proxy/m3u8, videm /_stream) must pass through.
+         */
+        fun isInvalidPlaceholderStreamUrl(url: String): Boolean {
+            if (url.isBlank()) return true
+            val lower = url.lowercase()
+            // Anything that isn't http(s) is invalid
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) return true
+            // fzmovies is dead; its links are HTML pages, not video
+            if (lower.contains("fzmovies")) return true
+            // ailok.pe/info/ is a dead shortener that returns HTML
+            if (lower.contains("ailok.pe/info/")) return true
+            return false
+        }
 
         /**
          * Normalizes any bcdn4 or numbered subdomains of hakunaymatata to the operational bcdn.hakunaymatata.com
@@ -998,6 +1403,12 @@ class AnimarvleStreamSource(
                 url.contains("vidlink") -> mapOf(
                     "Origin" to "https://vidlink.pro",
                     "Referer" to "https://vidlink.pro/",
+                    "Accept" to "*/*",
+                )
+                url.contains("videm.") -> mapOf(
+                    "Referer" to "https://videm.buzz/",
+                    "Origin" to "https://videm.buzz",
+                    "User-Agent" to USER_AGENT,
                     "Accept" to "*/*",
                 )
                 else -> mapOf(

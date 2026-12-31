@@ -101,20 +101,21 @@ class MainActivity : AppCompatActivity() {
                 requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
 
-            val activeIconColor = Color.WHITE
-            val inactiveIconColor = Color.parseColor("#D9FFFFFF")
-            val activeTextColor = Color.WHITE
-            val inactiveTextColor = Color.parseColor("#E6FFFFFF")
+            val activeIconColor = AppTheme.accent(this)
+            val inactiveIconColor = Color.parseColor("#B8FFFFFF")
+            val activeTextColor = AppTheme.accent(this)
+            val inactiveTextColor = Color.parseColor("#C8C8D4")
 
             navTabs.forEach { tab ->
                 val isSelected = destination.id == tab.destId
+                tab.icon.setBackgroundResource(if (isSelected) R.drawable.bg_nav_icon_pill else 0)
                 tab.icon.imageTintList = ColorStateList.valueOf(if (isSelected) activeIconColor else inactiveIconColor)
                 tab.label.setTextColor(if (isSelected) activeTextColor else inactiveTextColor)
                 tab.label.setTypeface(
                     null,
                     if (isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
                 )
-                tab.indicator.visibility = if (isSelected) View.VISIBLE else View.INVISIBLE
+                tab.indicator.visibility = View.GONE
             }
         }
 

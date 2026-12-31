@@ -3,7 +3,7 @@
     android:id="@+id/tvHeaderTitle"
     android:layout_width="match_parent"
     android:layout_height="32dp"
-    android:fontFamily="sans-serif-medium"
+    android:fontFamily="@font/plus_jakarta_sans_medium"
     android:gravity="center_vertical"
     android:paddingStart="16dp"
     android:paddingEnd="16dp"

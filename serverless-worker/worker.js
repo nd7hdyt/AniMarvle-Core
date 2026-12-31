@@ -581,25 +581,55 @@ function isAllowedTargetUrl(urlString) {
 const ipRequestCounts = new Map();
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1-minute sliding window
 const MAX_REQUESTS_PER_MINUTE = 60;     // 60 requests/minute per client IP
+const MAX_SIGNED_PROXY_REQUESTS_PER_MINUTE = 600; // Allow HLS segment buffering/seeking without 429
 
-function isRateLimited(clientIp) {
+function isRateLimited(clientIp, bucket = "api", maxRequests = MAX_REQUESTS_PER_MINUTE) {
   if (!clientIp || clientIp === "127.0.0.1" || clientIp === "localhost") return false;
   const now = Date.now();
-  let record = ipRequestCounts.get(clientIp);
+  const key = `${bucket}:${clientIp}`;
+  let record = ipRequestCounts.get(key);
   if (!record || now - record.windowStart > RATE_LIMIT_WINDOW_MS) {
-    ipRequestCounts.set(clientIp, { count: 1, windowStart: now });
+    ipRequestCounts.set(key, { count: 1, windowStart: now });
     // Keep map bounded to avoid worker memory leaks
     if (ipRequestCounts.size > 2000) {
-      for (const [ip, rec] of ipRequestCounts.entries()) {
+      for (const [entryKey, rec] of ipRequestCounts.entries()) {
         if (now - rec.windowStart > RATE_LIMIT_WINDOW_MS) {
-          ipRequestCounts.delete(ip);
+          ipRequestCounts.delete(entryKey);
         }
       }
     }
     return false;
   }
   record.count++;
-  return record.count > MAX_REQUESTS_PER_MINUTE;
+  return record.count > maxRequests;
+}
+
+function getClientIp(request) {
+  return request.headers.get("cf-connecting-ip") ||
+         request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+         "unknown";
+}
+
+function rateLimitResponse() {
+  return new Response(JSON.stringify({
+    success: false,
+    error: "Too many requests. Please slow down."
+  }), {
+    status: 429,
+    headers: {
+      ...corsHeaders(),
+      "Content-Type": "application/json; charset=utf-8",
+      "Retry-After": "60"
+    }
+  });
+}
+
+function isProxyRequestRateLimited(request, auth) {
+  const clientIp = getClientIp(request);
+  if (auth && auth.resolverSigned) {
+    return isRateLimited(clientIp, "signed-proxy", MAX_SIGNED_PROXY_REQUESTS_PER_MINUTE);
+  }
+  return isRateLimited(clientIp, "api", MAX_REQUESTS_PER_MINUTE);
 }
 
 export default {
@@ -612,22 +642,14 @@ export default {
       return handleCors();
     }
 
-    // Rate limiting check
-    const clientIp = request.headers.get("cf-connecting-ip") ||
-                     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-                     "unknown";
-    if (isRateLimited(clientIp)) {
-      return new Response(JSON.stringify({
-        success: false,
-        error: "Too many requests. Please slow down."
-      }), {
-        status: 429,
-        headers: {
-          ...corsHeaders(),
-          "Content-Type": "application/json; charset=utf-8",
-          "Retry-After": "60"
-        }
-      });
+    // Rate limiting check (signed proxy routes verify HMAC first and use higher segment bucket)
+    const isProxyRoute = path === "/proxy/ts" || path === "/proxy/m3u8" || path === "/proxy/video";
+    const hasProxySig = Boolean(url.searchParams.get("exp") && url.searchParams.get("sig"));
+    if (!(isProxyRoute && hasProxySig)) {
+      const clientIp = getClientIp(request);
+      if (isRateLimited(clientIp)) {
+        return rateLimitResponse();
+      }
     }
 
     try {
@@ -700,6 +722,7 @@ export default {
 
 async function handleSingleResolver(request, url, ctx, env, resolverKey) {
   const title = url.searchParams.get("title") || "";
+  const year = url.searchParams.get("year") || "";
   const type = (url.searchParams.get("type") || "movie").toLowerCase();
   const season = url.searchParams.get("season") || "1";
   const episode = url.searchParams.get("episode") || "1";
@@ -713,7 +736,7 @@ async function handleSingleResolver(request, url, ctx, env, resolverKey) {
   let resolvedOrigLang = origLang;
 
   if (!resolvedTmdb && title) {
-    const meta = await lookupMediaMetadata(title, type, "", env);
+    const meta = await lookupMediaMetadata(title, type, year, env);
     if (meta) {
       resolvedTmdb = meta.tmdbId || "";
       resolvedImdb = meta.imdbId || "";
@@ -727,8 +750,8 @@ async function handleSingleResolver(request, url, ctx, env, resolverKey) {
     case "halo":
     case "nebula": {
       if (resolvedTmdb) {
-        const res = await resolveVidLink(type, resolvedTmdb, season, episode, url.origin, resolvedOrigLang);
-        streams = res.filter(s => s.serverKey === resolverKey || (!streams.length && s.serverKey));
+        const res = await resolveVidLink(type, resolvedTmdb, season, episode, url.origin, resolvedOrigLang, env);
+        streams = res.filter(s => s.serverKey === resolverKey);
       }
       break;
     }
@@ -741,7 +764,8 @@ async function handleSingleResolver(request, url, ctx, env, resolverKey) {
     }
     case "solara": {
       if (resolvedTmdb || resolvedImdb) {
-        streams = await resolveFallbackHls(resolvedTmdb, resolvedImdb, type, season, episode, url.origin, resolvedOrigLang, env);
+        const reqLang = (url.searchParams.get("lang") || url.searchParams.get("audio") || "").toLowerCase();
+        streams = await resolveFallbackHls(resolvedTmdb, resolvedImdb, type, season, episode, url.origin, resolvedOrigLang, env, reqLang);
       }
       break;
     }
@@ -859,7 +883,7 @@ async function handleStreamResolve(request, url, ctx, env) {
   // NEVER query VidLink for Anime or Hentai: upstream VidLink serves poisoned troll loops (Morbius, adult JAV)
   if (resolvedTmdb && !isAnimeContent && !isHentai) {
     fetchPromises.push(
-      resolveVidLink(type, resolvedTmdb, season, episode, url.origin, resolvedOrigLang)
+      resolveVidLink(type, resolvedTmdb, season, episode, url.origin, resolvedOrigLang, env)
         .then(res => { if (res) streams.push(...res); })
         .catch(() => {})
     );
@@ -871,7 +895,7 @@ async function handleStreamResolve(request, url, ctx, env) {
           .catch(() => {})
       );
       fetchPromises.push(
-        resolveFallbackHls(resolvedTmdb, resolvedImdb, type, season, episode, url.origin, resolvedOrigLang, env)
+        resolveFallbackHls(resolvedTmdb, resolvedImdb, type, season, episode, url.origin, resolvedOrigLang, env, reqLang)
           .then(res => { if (res) streams.push(...res); })
           .catch(() => {})
       );
@@ -984,15 +1008,27 @@ async function handleStreamResolve(request, url, ctx, env) {
 
       return 0;
     });
-  } else if (reqLang) {
+  } else {
+    const movieServerRank = s => {
+      const k = (s.serverKey || s.server || "").toLowerCase();
+      if (k === "halo") return 3;
+      if (k === "prism") return 2;
+      if (k === "solara") return 1;
+      return 0;
+    };
+    const preferredLang = (reqLang || resolvedOrigLang || "").toLowerCase();
     streams.sort((a, b) => {
-      const aMatch = (a.audioLanguage?.toLowerCase() === reqLang || a.languageCode === reqLang) ? 1 : 0;
-      const bMatch = (b.audioLanguage?.toLowerCase() === reqLang || b.languageCode === reqLang) ? 1 : 0;
-      return bMatch - aMatch;
+      if (preferredLang) {
+        const aMatch = (a.audioLanguage?.toLowerCase() === preferredLang || a.languageCode?.toLowerCase() === preferredLang) ? 1 : 0;
+        const bMatch = (b.audioLanguage?.toLowerCase() === preferredLang || b.languageCode?.toLowerCase() === preferredLang) ? 1 : 0;
+        if (aMatch !== bMatch) return bMatch - aMatch;
+      }
+      return movieServerRank(b) - movieServerRank(a);
     });
   }
 
   // Group streams into 1-to-1 Branded Server model (Halo, Nebula, Prism, Solara, Kitsune, Velvet, etc.)
+  // Include languageCode alongside audio so multi-language DUB tracks (English, Hindi, Tamil, etc.) are preserved.
   const finalServers = [];
   const seenServers = new Set();
 
@@ -1000,7 +1036,8 @@ async function handleStreamResolve(request, url, ctx, env) {
     if (!s || !s.url) continue;
     const serverKey = (s.serverKey || s.server || "").toLowerCase().trim();
     const audioKey = (s.audio || "").toLowerCase().trim();
-    const key = audioKey ? `${serverKey}:${audioKey}` : serverKey;
+    const langKey = (s.languageCode || "").toLowerCase().trim();
+    const key = `${serverKey}:${audioKey}:${langKey}`;
     if (!serverKey || seenServers.has(key)) continue;
     seenServers.add(key);
 
@@ -1074,28 +1111,37 @@ function encryptVidLinkToken(mediaId) {
   return bytesToBase64Url(fullPayload);
 }
 
-async function resolveVidLink(type, tmdbId, season, episode, workerOrigin, mediaOriginalLanguage = "") {
+async function resolveVidLink(type, tmdbId, season, episode, workerOrigin, mediaOriginalLanguage = "", env = null) {
   try {
     const token = encryptVidLinkToken(tmdbId);
     const isTv = type === "tv" || type === "series" || type === "anime";
-    const apiUrl = isTv
-      ? `https://vidlink.pro/api/b/tv/${token}/${season}/${episode}?multiLang=1`
-      : `https://vidlink.pro/api/b/movie/${token}?multiLang=1`;
+    const baseEndpoint = isTv
+      ? `https://vidlink.pro/api/b/tv/${token}/${season}/${episode}`
+      : `https://vidlink.pro/api/b/movie/${token}`;
+    const vidlinkHeaders = {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/137.0.0.0 Safari/537.36",
+      "Origin": "https://vidlink.pro",
+      "Referer": "https://vidlink.pro/"
+    };
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
+    // Uncached VidLink lookups can take 5-6s; retry once without multiLang on timeout/5xx
+    let res = null;
+    /** @type {Array<[string, number]>} */
+    const attempts = [["?multiLang=1", 7500], ["", 4500]];
+    for (const [suffix, ms] of attempts) {
+      try {
+        const attempt = await fetchWithTimeout(`${baseEndpoint}${suffix}`, { headers: vidlinkHeaders }, ms);
+        if (attempt.ok) {
+          res = attempt;
+          break;
+        }
+        if (attempt.status < 500 && attempt.status !== 429) {
+          return [];
+        }
+      } catch (_) {}
+    }
 
-    const res = await fetch(apiUrl, {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/137.0.0.0 Safari/537.36",
-        "Origin": "https://vidlink.pro",
-        "Referer": "https://vidlink.pro/"
-      },
-      signal: controller.signal
-    });
-    clearTimeout(timeout);
-
-    if (!res.ok) return [];
+    if (!res || !res.ok) return [];
 
     const data = await res.json();
     if (!data || !data.stream) return [];
@@ -1107,10 +1153,47 @@ async function resolveVidLink(type, tmdbId, season, episode, workerOrigin, media
       type: c.type || "srt"
     }));
 
-    const availableQualities = {};
+    function normalizeQualityLabel(rawKey) {
+      const k = String(rawKey || "").trim();
+      return /^\d+$/.test(k) ? `${k}p` : k;
+    }
+
+    // Normalize bcdn4 to primary operational bcdn to avoid 403 Forbidden
+    function cleanCdnUrl(u) {
+      if (!u) return u;
+      return u.replace(/bcdn\d*\.hakunaymatata\.com/gi, "bcdn.hakunaymatata.com");
+    }
+
+    // Reject poisoned HTML/scraper placeholder URLs (e.g. fzmovies.cms, fzmovies.net, ailok.pe/info)
+    function isPlayableMediaUrl(rawUrl) {
+      if (typeof rawUrl !== "string") return false;
+      const trimmed = rawUrl.trim();
+      if (!trimmed || /\s/.test(trimmed)) return false;
+      let parsed;
+      try {
+        parsed = new URL(trimmed);
+      } catch (_) {
+        return false;
+      }
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+      const host = parsed.hostname.toLowerCase();
+      if (host.includes("fzmovies.") || host.includes("ailok.")) return false;
+      const pathLower = parsed.pathname.toLowerCase();
+      if (!pathLower.startsWith("/proxy/")) {
+        if (/\.(html?|php|aspx?)(\/|$)/i.test(pathLower) || pathLower.startsWith("/info/")) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    const cleanedQualities = {};
     for (const [qKey, qVal] of Object.entries(quals)) {
       if (qVal && qVal.url) {
-        availableQualities[`${qKey}p`] = qVal.url;
+        const cleaned = cleanCdnUrl(qVal.url);
+        if (!isPlayableMediaUrl(cleaned)) continue;
+        const label = normalizeQualityLabel(qKey);
+        cleanedQualities[label] = cleaned;
       }
     }
 
@@ -1155,41 +1238,58 @@ async function resolveVidLink(type, tmdbId, season, episode, workerOrigin, media
       return h;
     }
 
-    const q1080 = quals["1080"] || quals["720"] || quals["480"] || quals["360"];
-    if (!q1080 || !q1080.url) return [];
+    const qualityOrder = ["1080", "1080p", "720", "720p", "2160", "2160p", "1440", "1440p", "480", "480p", "360", "360p", "240", "240p"];
+    let bestKey = qualityOrder.find(k => quals[k] && quals[k].url && isPlayableMediaUrl(cleanCdnUrl(quals[k].url)));
+    if (!bestKey) {
+      bestKey = Object.keys(quals).find(k => quals[k] && quals[k].url && isPlayableMediaUrl(cleanCdnUrl(quals[k].url)));
+    }
 
-    const bestQuality = quals["1080"] ? "1080p" : (quals["720"] ? "720p" : (quals["480"] ? "480p" : "360p"));
     const results = [];
-
-    // Normalize bcdn4 to primary operational bcdn to avoid 403 Forbidden
-    function cleanCdnUrl(u) {
-      if (!u) return u;
-      return u.replace(/bcdn\d*\.hakunaymatata\.com/gi, "bcdn.hakunaymatata.com");
+    if (bestKey) {
+      const chosen = quals[bestKey];
+      const cleanedUrl = cleanCdnUrl(chosen.url);
+      results.push({
+        serverKey: "halo",
+        server: "Halo",
+        url: cleanedUrl,
+        rawUrl: cleanedUrl,
+        kind: "mp4",
+        quality: normalizeQualityLabel(bestKey),
+        qualities: cleanedQualities,
+        audio: langMeta.code === "ja" ? "SUB" : "DUB",
+        audioLanguage: langMeta.name,
+        languageCode: langMeta.code,
+        flag: langMeta.flag,
+        isMultiAudio: false,
+        headers: getStreamHeaders(cleanedUrl, chosen.headers),
+        subtitles: captions
+      });
+      return results;
     }
 
-    const cleanedUrl = cleanCdnUrl(q1080.url);
-    const cleanedQualities = {};
-    for (const [k, v] of Object.entries(availableQualities)) {
-      cleanedQualities[k] = cleanCdnUrl(v);
+    // Fallback when VidLink returns an HLS playlist instead of discrete MP4 qualities
+    const playlistUrl = typeof data.stream?.playlist === "string" ? data.stream.playlist.trim() : "";
+    if (isPlayableMediaUrl(playlistUrl)) {
+      const proxyUrl = workerOrigin
+        ? await buildSignedProxyUrl(workerOrigin, "/proxy/m3u8", playlistUrl, "https://vidlink.pro/", "", env)
+        : playlistUrl;
+      results.push({
+        serverKey: "halo",
+        server: "Halo",
+        url: proxyUrl,
+        rawUrl: playlistUrl,
+        kind: "hls",
+        quality: "1080p",
+        qualities: { "1080p": proxyUrl },
+        audio: langMeta.code === "ja" ? "SUB" : "DUB",
+        audioLanguage: langMeta.name,
+        languageCode: langMeta.code,
+        flag: langMeta.flag,
+        isMultiAudio: false,
+        headers: getStreamHeaders(playlistUrl),
+        subtitles: captions
+      });
     }
-
-    // Halo: Direct high-speed CDN stream with bundled multi-qualities (1080p, 720p, 480p, 360p)
-    results.push({
-      serverKey: "halo",
-      server: "Halo",
-      url: cleanedUrl,
-      rawUrl: cleanedUrl,
-      kind: "mp4",
-      quality: bestQuality,
-      qualities: cleanedQualities,
-      audio: langMeta.code === "ja" ? "SUB" : "DUB",
-      audioLanguage: langMeta.name,
-      languageCode: langMeta.code,
-      flag: langMeta.flag,
-      isMultiAudio: false,
-      headers: getStreamHeaders(cleanedUrl, q1080.headers),
-      subtitles: captions
-    });
 
     return results;
   } catch (_) {
@@ -1916,9 +2016,12 @@ async function resolvePrismMultiAudio(tmdbId, imdbId, type, season, episode, ori
 }
 
 // --- Fallback Resolver (Solara / 2Embed / Vidsrc) ----------------------------
+// Note: videm.buzz returns HTTP 403 to Cloudflare Worker datacenter egress IPs,
+// so Android resolves videm.buzz directly on-device via AnimarvleStreamSource.resolveVidemDirect().
 
-async function resolveFallbackHls(tmdbId, imdbId, type, season, episode, workerOrigin, mediaOriginalLanguage = "", env = null) {
+async function resolveFallbackHls(tmdbId, imdbId, type, season, episode, workerOrigin, mediaOriginalLanguage = "", env = null, reqLang = "") {
   if (!tmdbId && !imdbId) return [];
+
   const results = [];
   const id = tmdbId || imdbId;
 
@@ -2746,6 +2849,9 @@ async function handleVideoProxy(request, url, env = null) {
   const sig = url.searchParams.get("sig") || "";
 
   const auth = await isAuthorizedProxyRequest("/proxy/video", targetUrl, rawReferer, rawOrigin, exp, sig, env);
+  if (isProxyRequestRateLimited(request, auth)) {
+    return rateLimitResponse();
+  }
   if (!auth.authorized) {
     return jsonResponse({ error: "Missing or invalid url parameter" }, 400);
   }
@@ -2849,6 +2955,9 @@ async function handleM3u8Proxy(request, url, env = null) {
   const sig = url.searchParams.get("sig") || "";
 
   const auth = await isAuthorizedProxyRequest("/proxy/m3u8", targetUrl, rawReferer, rawOrigin, exp, sig, env);
+  if (isProxyRequestRateLimited(request, auth)) {
+    return rateLimitResponse();
+  }
   if (!auth.authorized) {
     return jsonResponse({ error: "Missing or unauthorized url parameter" }, 400);
   }
@@ -2925,6 +3034,9 @@ async function handleSegmentProxy(request, url, env = null) {
   const sig = url.searchParams.get("sig") || "";
 
   const auth = await isAuthorizedProxyRequest("/proxy/ts", targetUrl, rawReferer, rawOrigin, exp, sig, env);
+  if (isProxyRequestRateLimited(request, auth)) {
+    return rateLimitResponse();
+  }
   if (!auth.authorized) {
     return jsonResponse({ error: "Missing or unauthorized url parameter" }, 400);
   }
@@ -3008,11 +3120,16 @@ async function lookupMediaMetadata(title, type, year, env) {
     const query = encodeURIComponent(title.trim());
     const mediaType = (type === "tv" || type === "series" || type === "anime") ? "tv" : "movie";
     const apiKey = (typeof env !== "undefined" && env?.TMDB_API_KEY) ? env.TMDB_API_KEY : TMDB_API_KEY;
-    const tmdbSearchUrl = `https://api.themoviedb.org/3/search/${mediaType}?api_key=${apiKey}&query=${query}${year ? `&year=${year}` : ""}`;
+    const yearParam = year ? (mediaType === "tv" ? `&first_air_date_year=${year}` : `&year=${year}`) : "";
+    const baseSearchUrl = `https://api.themoviedb.org/3/search/${mediaType}?api_key=${apiKey}&query=${query}`;
 
-    const res = await fetchWithTimeout(tmdbSearchUrl, {}, 3500);
+    let res = await fetchWithTimeout(`${baseSearchUrl}${yearParam}`, {}, 3500);
     if (!res.ok) return null;
-    const data = await res.json();
+    let data = await res.json();
+    if ((!data.results || data.results.length === 0) && yearParam) {
+      res = await fetchWithTimeout(baseSearchUrl, {}, 3500);
+      if (res.ok) data = await res.json();
+    }
     const first = (type === "anime")
       ? (data.results || []).find(r => (r.genre_ids && r.genre_ids.includes(16)) || r.original_language === "ja")
       : data.results?.[0];

@@ -1546,8 +1546,12 @@ class PlayerViewModel(
         unavailableAudioAlternatives.clear()
         failedSubtitleUrls.clear()
         _state.update {
+            val matchingServerKey = it.servers.firstOrNull { srv ->
+                srv.key == event.serverKey || cleanServerKey(srv.key) == event.serverKey
+            }?.key ?: activeSource?.id?.let { srcId -> "hoster:$srcId:${event.serverKey}" } ?: event.serverKey
             it.copy(
                 phase = PlayerPhase.READY,
+                selectedServer = matchingServerKey,
                 subtitles = subs,
                 selectedSubtitle = selectedSub,
                 skipTimes = media.skipTimes,

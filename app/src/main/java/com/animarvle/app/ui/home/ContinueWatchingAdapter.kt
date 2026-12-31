@@ -36,7 +36,9 @@ class ContinueWatchingAdapter(
                 val left = item.timeLeft
                 if (left != null) "Ep $epNum • $left" else "Episode $epNum"
             }
-            b.progressBar.progressTintList = ColorStateList.valueOf(Color.WHITE)
+            b.progressBar.progressTintList = ColorStateList.valueOf(
+                com.animarvle.app.ui.theme.AppTheme.accent(b.root.context)
+            )
             b.progressBar.progress = ((item.progress ?: 0f) * 100).toInt().coerceIn(0, 100)
 
             // Always use the Anime/Movie vertical posterUrl

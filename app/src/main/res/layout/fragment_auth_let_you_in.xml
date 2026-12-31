@@ -72,7 +72,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="36dp"
-            android:fontFamily="sans-serif-black"
+            android:fontFamily="@font/plus_jakarta_sans_extrabold"
             android:text="@string/auth_let_you_in"
             android:textColor="?attr/colorOnSurface"
             android:textSize="34sp"

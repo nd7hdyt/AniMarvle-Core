@@ -34,7 +34,7 @@
                 android:id="@+id/tvFilterTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-bold"
+                android:fontFamily="@font/plus_jakarta_sans_bold"
                 android:text="Filter catalog"
                 android:textColor="#FFFFFF"
                 android:textSize="22sp" />
@@ -44,7 +44,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:fontFamily="sans-serif"
+                android:fontFamily="@font/app_sans"
                 android:text="Select filters to narrow results"
                 android:textColor="#8E8E93"
                 android:textSize="13sp" />
@@ -60,7 +60,7 @@
             android:background="?attr/selectableItemBackgroundBorderless"
             android:clickable="true"
             android:focusable="true"
-            android:fontFamily="sans-serif-medium"
+            android:fontFamily="@font/plus_jakarta_sans_medium"
             android:padding="8dp"
             android:text="Clear"
             android:textColor="#FFFFFF"
@@ -98,7 +98,7 @@
                     android:id="@+id/tabGeneralText"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-bold"
+                    android:fontFamily="@font/plus_jakarta_sans_bold"
                     android:text="General"
                     android:textColor="#FFFFFF"
                     android:textSize="15sp" />
@@ -127,7 +127,7 @@
                     android:id="@+id/tabReleaseText"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:text="Release"
                     android:textColor="#8E8E93"
                     android:textSize="15sp" />
@@ -157,7 +157,7 @@
                     android:id="@+id/tabGenresText"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:text="Genres"
                     android:textColor="#8E8E93"
                     android:textSize="15sp" />
@@ -187,7 +187,7 @@
                     android:id="@+id/tabCastText"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:text="Cast &amp; Studios"
                     android:textColor="#8E8E93"
                     android:textSize="15sp" />
@@ -217,7 +217,7 @@
                     android:id="@+id/tabThemesText"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
+                    android:fontFamily="@font/plus_jakarta_sans_medium"
                     android:text="Themes &amp; Types"
                     android:textColor="#8E8E93"
                     android:textSize="15sp" />
@@ -282,7 +282,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Sort by"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -293,7 +293,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Trending ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -316,7 +316,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Format"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -327,7 +327,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -350,7 +350,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Status"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -361,7 +361,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -384,7 +384,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Episodes"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -395,7 +395,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -418,7 +418,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Minimum rating"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -429,7 +429,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -460,7 +460,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:fontFamily="sans-serif-medium"
+                            android:fontFamily="@font/plus_jakarta_sans_medium"
                             android:text="Dubbed only"
                             android:textColor="#FFFFFF"
                             android:textSize="15sp" />
@@ -469,7 +469,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:fontFamily="sans-serif"
+                            android:fontFamily="@font/app_sans"
                             android:text="Titles with English or localized audio dub"
                             android:textColor="#8E8E93"
                             android:textSize="12sp" />
@@ -501,7 +501,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Already watched"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -512,7 +512,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Show everything ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -545,7 +545,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Release Year / Decade"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -556,7 +556,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -579,7 +579,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Season"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -590,7 +590,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -611,7 +611,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="10dp"
-                    android:fontFamily="sans-serif"
+                    android:fontFamily="@font/app_sans"
                     android:text="Select genres to include in search results"
                     android:textColor="#8E8E93"
                     android:textSize="13sp" />
@@ -649,7 +649,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Director"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -660,7 +660,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -683,7 +683,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Male Actor"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -694,7 +694,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -717,7 +717,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Female Actress"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -728,7 +728,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -751,7 +751,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Studio / Production"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -762,7 +762,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -795,7 +795,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Romance Type"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -806,7 +806,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -829,7 +829,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Series Type"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -840,7 +840,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -863,7 +863,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif-medium"
+                        android:fontFamily="@font/plus_jakarta_sans_medium"
                         android:text="Adult Content (18+)"
                         android:textColor="#FFFFFF"
                         android:textSize="15sp" />
@@ -874,7 +874,7 @@
                         android:layout_height="wrap_content"
                         android:layout_alignParentEnd="true"
                         android:layout_centerVertical="true"
-                        android:fontFamily="sans-serif"
+                        android:fontFamily="@font/app_sans"
                         android:text="Any ›"
                         android:textColor="#C7C7CC"
                         android:textSize="14sp" />
@@ -902,7 +902,7 @@
             android:layout_width="match_parent"
             android:layout_height="50dp"
             android:backgroundTint="#FFFFFF"
-            android:fontFamily="sans-serif-bold"
+            android:fontFamily="@font/plus_jakarta_sans_bold"
             android:text="Show results"
             android:textAllCaps="false"
             android:textColor="#000000"

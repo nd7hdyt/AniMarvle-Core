@@ -41,27 +41,21 @@ object FilterMenuPopupHelper {
         val rv = popupView.findViewById<RecyclerView>(R.id.rvPopupOptions)
 
         val popupWidth = dp(context, 200)
-
-        // Calculate vertical space
-        val location = IntArray(2)
-        anchor.getLocationInWindow(location)
-        val anchorY = location[1]
-        val screenHeight = context.resources.displayMetrics.heightPixels
-        val bottomMargin = dp(context, 60)
-        val availableBelow = screenHeight - anchorY - anchor.height - bottomMargin
-        val availableAbove = anchorY - dp(context, 60)
-
         val itemH = dp(context, 44)
         val headerH = dp(context, 32)
-        val totalContentH = entries.sumOf { if (it.isHeader) headerH else itemH } + dp(context, 12)
+        val vertPad = dp(context, 8)
+        val totalContentH = entries.sumOf { if (it.isHeader) headerH else itemH } + vertPad
 
-        val (popupHeight, yOffset) = if (availableBelow >= dp(context, 200) || availableBelow >= availableAbove) {
-            val h = minOf(totalContentH, minOf(dp(context, 340), availableBelow.coerceAtLeast(dp(context, 200))))
-            h to 0
-        } else {
-            val h = minOf(totalContentH, minOf(dp(context, 340), availableAbove.coerceAtLeast(dp(context, 200))))
-            h to -(h + anchor.height)
-        }
+        val (popupHeight, xOffset, yOffset) = computePopupGeometry(
+            context = context,
+            anchor = anchor,
+            popupWidth = popupWidth,
+            totalContentH = totalContentH,
+            itemH = itemH,
+            vertPad = vertPad,
+            bottomMargin = dp(context, 108),
+            topMargin = dp(context, 92)
+        )
 
         val popup = PopupWindow(
             popupView,
@@ -71,6 +65,7 @@ object FilterMenuPopupHelper {
         ).apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             isOutsideTouchable = true
+            isClippingEnabled = true
             elevation = dp(context, 12).toFloat()
         }
 
@@ -87,7 +82,51 @@ object FilterMenuPopupHelper {
         }
 
         activePopup = popup
-        popup.showAsDropDown(anchor, 0, yOffset)
+        popup.showAsDropDown(anchor, xOffset, yOffset)
+    }
+
+    internal fun computePopupGeometry(
+        context: Context,
+        anchor: View,
+        popupWidth: Int,
+        totalContentH: Int,
+        itemH: Int,
+        vertPad: Int,
+        bottomMargin: Int,
+        topMargin: Int,
+    ): Triple<Int, Int, Int> {
+        val location = IntArray(2)
+        anchor.getLocationInWindow(location)
+        val anchorX = location[0]
+        val anchorY = location[1]
+        val screenWidth = context.resources.displayMetrics.widthPixels
+        val screenHeight = context.resources.displayMetrics.heightPixels
+        val gap = dp(context, 6)
+        val availableBelow = (screenHeight - anchorY - anchor.height - bottomMargin - gap).coerceAtLeast(0)
+        val availableAbove = (anchorY - topMargin - gap).coerceAtLeast(0)
+        val maxSnappedH = itemH * 7 + vertPad
+
+        fun snapHeight(maxAvailable: Int): Int {
+            val capped = minOf(totalContentH, maxSnappedH, maxAvailable)
+            if (capped >= totalContentH) return totalContentH
+            val wholeRows = ((capped - vertPad) / itemH).coerceAtLeast(3)
+            return minOf(totalContentH, wholeRows * itemH + vertPad)
+        }
+
+        val minBelowPreferred = itemH * 4 + vertPad
+        val (popupHeight, yOffset) = if (availableBelow >= minBelowPreferred || availableBelow >= availableAbove) {
+            val h = snapHeight(availableBelow.coerceAtLeast(itemH * 3 + vertPad))
+            h to gap
+        } else {
+            val h = snapHeight(availableAbove.coerceAtLeast(itemH * 3 + vertPad))
+            h to -(h + anchor.height + gap)
+        }
+        val xOffset = if (anchorX + popupWidth > screenWidth - dp(context, 12)) {
+            anchor.width - popupWidth
+        } else {
+            0
+        }
+        return Triple(popupHeight, xOffset, yOffset)
     }
 
     private fun dp(context: Context, value: Int): Int =
@@ -122,6 +161,9 @@ object FilterMenuPopupHelper {
             } else if (holder is OptionViewHolder) {
                 holder.tvTitle.text = item.title
                 val isSelected = item.title.equals(currentSelection, ignoreCase = true)
+                val accent = com.animarvle.app.ui.theme.AppTheme.accent(holder.itemView.context)
+                holder.tvTitle.setTextColor(if (isSelected) accent else Color.parseColor("#F8F8FA"))
+                holder.ivCheck.imageTintList = android.content.res.ColorStateList.valueOf(accent)
                 holder.ivCheck.visibility = if (isSelected) View.VISIBLE else View.GONE
                 holder.itemView.setOnClickListener { onSelect(item.title) }
             }

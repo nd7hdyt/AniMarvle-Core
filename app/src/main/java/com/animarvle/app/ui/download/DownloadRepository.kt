@@ -347,7 +347,9 @@ class DownloadRepository(
 
         val uri = Uri.parse(cleanStreamUrl)
         val mimeType = when {
-            cleanStreamUrl.contains(".m3u8", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
+            cleanStreamUrl.contains(".m3u8", ignoreCase = true) ||
+                cleanStreamUrl.contains("/proxy/m3u8", ignoreCase = true) ||
+                cleanStreamUrl.contains("/_stream?id=", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
             cleanStreamUrl.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
             cleanStreamUrl.contains(".mp4", ignoreCase = true) -> MimeTypes.VIDEO_MP4
             else -> null
@@ -401,7 +403,9 @@ class DownloadRepository(
             val cleanUrl = com.animarvle.app.data.source.builtin.AnimarvleStreamSource.normalizeCdnUrl(targetItem.streamUrl)
             val uri = Uri.parse(cleanUrl)
             val mimeType = when {
-                cleanUrl.contains(".m3u8", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
+                cleanUrl.contains(".m3u8", ignoreCase = true) ||
+                    cleanUrl.contains("/proxy/m3u8", ignoreCase = true) ||
+                    cleanUrl.contains("/_stream?id=", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
                 cleanUrl.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
                 cleanUrl.contains(".mp4", ignoreCase = true) -> MimeTypes.VIDEO_MP4
                 else -> null

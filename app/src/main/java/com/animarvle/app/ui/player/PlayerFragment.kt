@@ -928,15 +928,16 @@ class PlayerFragment : Fragment() {
     }
 
     private fun buildSeekBarThumb(landscape: Boolean): android.graphics.drawable.Drawable {
+        val accent = com.animarvle.app.ui.theme.AppTheme.accent(requireContext())
         return if (landscape) {
             val hBar = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setColor(Color.WHITE)
+                setColor(accent)
                 cornerRadius = dp(2).toFloat()
             }
             val vPill = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setColor(Color.WHITE)
+                setColor(accent)
                 cornerRadius = dp(3).toFloat()
             }
             LayerDrawable(arrayOf(hBar, vPill)).apply {
@@ -948,7 +949,7 @@ class PlayerFragment : Fragment() {
         } else {
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                setColor(Color.WHITE)
+                setColor(accent)
                 setSize(dp(5), dp(18))
                 cornerRadius = dp(3).toFloat()
             }
@@ -2174,8 +2175,8 @@ class PlayerFragment : Fragment() {
     )
     private val resizeColors = intArrayOf(
         Color.parseColor("#FFFFFF"),
-        Color.parseColor("#38BDF8"),
-        Color.parseColor("#38BDF8"),
+        Color.parseColor("#F5B82E"),
+        Color.parseColor("#F5B82E"),
     )
     private val resizeLabels = arrayOf(
         R.string.player_mode_fit,

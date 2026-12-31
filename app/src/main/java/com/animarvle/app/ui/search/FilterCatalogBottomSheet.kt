@@ -362,27 +362,21 @@ class FilterCatalogBottomSheet : BottomSheetDialogFragment() {
         val rv = popupView.findViewById<RecyclerView>(R.id.rvPopupOptions)
 
         val popupWidth = dp(200)
-
-        // Calculate available vertical space so popup remains firmly bounded
-        val location = IntArray(2)
-        anchor.getLocationInWindow(location)
-        val anchorY = location[1]
-        val screenHeight = resources.displayMetrics.heightPixels
-        val bottomMargin = dp(84) // space for "Show results" bar
-        val availableBelow = screenHeight - anchorY - anchor.height - bottomMargin
-        val availableAbove = anchorY - dp(80)
-
         val itemH = dp(44)
         val headerH = dp(30)
-        val totalContentH = entries.sumOf { if (it.isHeader) headerH else itemH } + dp(12)
+        val vertPad = dp(8)
+        val totalContentH = entries.sumOf { if (it.isHeader) headerH else itemH } + vertPad
 
-        val (popupHeight, yOffset) = if (availableBelow >= dp(200) || availableBelow >= availableAbove) {
-            val h = minOf(totalContentH, minOf(dp(340), availableBelow.coerceAtLeast(dp(200))))
-            h to 0
-        } else {
-            val h = minOf(totalContentH, minOf(dp(340), availableAbove.coerceAtLeast(dp(200))))
-            h to -(h + anchor.height)
-        }
+        val (popupHeight, _, yOffset) = com.animarvle.app.ui.common.FilterMenuPopupHelper.computePopupGeometry(
+            context = context,
+            anchor = anchor,
+            popupWidth = popupWidth,
+            totalContentH = totalContentH,
+            itemH = itemH,
+            vertPad = vertPad,
+            bottomMargin = dp(88), // space for "Show results" bar
+            topMargin = dp(80)
+        )
 
         val popup = PopupWindow(
             popupView,
@@ -428,8 +422,10 @@ class FilterCatalogBottomSheet : BottomSheetDialogFragment() {
                     val check = holder.itemView.findViewById<ImageView>(R.id.ivOptionCheck)
                     tv.text = item.title
                     val isSelected = item.title.equals(currentSelection, ignoreCase = true)
+                    val accent = com.animarvle.app.ui.theme.AppTheme.accent(tv.context)
                     check.isVisible = isSelected
-                    tv.setTextColor(if (isSelected) Color.WHITE else Color.parseColor("#E5E5EA"))
+                    check.imageTintList = android.content.res.ColorStateList.valueOf(accent)
+                    tv.setTextColor(if (isSelected) accent else Color.parseColor("#F8F8FA"))
 
                     holder.itemView.setOnClickListener {
                         onSelected(item.title)

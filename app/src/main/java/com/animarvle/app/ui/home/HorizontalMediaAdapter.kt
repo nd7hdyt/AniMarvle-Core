@@ -15,13 +15,24 @@ class HorizontalMediaAdapter(
 ) : ListAdapter<Media, HorizontalMediaAdapter.MediaViewHolder>(MediaDiffCallback()) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): MediaViewHolder {
-        // Reusing the exact card layout from the My List architecture
+        // Reusing the card layout sized so 3 full posters fit symmetrically across the screen
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_my_list_card, parent, false)
-        // Override width to fixed size for horizontal scrolling (e.g., 120dp wide)
-        view.layoutParams = ViewGroup.LayoutParams(
-            (120 * parent.context.resources.displayMetrics.density).toInt(),
+        val dm = parent.context.resources.displayMetrics
+        val density = dm.density
+        val cardMarginH = (4 * density).toInt()
+        val outerGuttersPx = 32 * density // 12dp recycler padding + 4dp outer card margin per side
+        val innerGapsPx = 16 * density    // 2 gaps * (4dp + 4dp) between 3 posters
+        val cardWidth = ((dm.widthPixels - outerGuttersPx - innerGapsPx) / 3f)
+            .toInt()
+            .coerceIn((104 * density).toInt(), (132 * density).toInt())
+        view.layoutParams = RecyclerView.LayoutParams(
+            cardWidth,
             ViewGroup.LayoutParams.WRAP_CONTENT
-        )
+        ).apply {
+            marginStart = cardMarginH
+            marginEnd = cardMarginH
+            bottomMargin = (2 * density).toInt()
+        }
         return MediaViewHolder(view)
     }
 

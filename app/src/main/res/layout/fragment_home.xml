@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000">
+    android:background="@color/bg">
 
     <!-- 1. The Feed (Scrolls underneath the header) -->
     <androidx.recyclerview.widget.RecyclerView
@@ -12,7 +12,7 @@
         android:layout_height="match_parent"
         android:clipToPadding="false"
         android:overScrollMode="never"
-        android:paddingBottom="90dp" />
+        android:paddingBottom="108dp" />
 
     <!-- 1.5: Home Skeleton loading state (matching hero banner + feed rails) -->
     <androidx.core.widget.NestedScrollView
@@ -22,7 +22,7 @@
         android:clipToPadding="false"
         android:overScrollMode="never"
         android:scrollbars="none"
-        android:paddingBottom="90dp"
+        android:paddingBottom="108dp"
         android:visibility="gone">
 
         <LinearLayout
@@ -244,7 +244,7 @@
             android:layout_width="28dp"
             android:layout_height="28dp"
             android:layout_gravity="center"
-            app:indicatorColor="#FFFFFF"
+            app:indicatorColor="@color/accent"
             app:indicatorSize="28dp" />
     </FrameLayout>
 

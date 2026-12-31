@@ -1,36 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Pure AniVortex OLED Black Foundation (#000000) -->
-    <color name="bg">#000000</color>
-    <color name="on_bg">#FFFFFF</color>
-    <color name="on_bg_muted">#9E9E9E</color>
+    <!-- PhonoFilm / AniMelo Obsidian Charcoal Foundation -->
+    <color name="bg">#0C0C0E</color>
+    <color name="on_bg">#F8F8FA</color>
+    <color name="on_bg_muted">#9898A6</color>
 
-    <!-- Obsidian Glass Surfaces -->
-    <color name="surface">#0F0F14</color>
-    <color name="surface_variant">#181820</color>
-    <color name="surface_container">#121217</color>
+    <!-- Elevated Obsidian Card Surfaces -->
+    <color name="surface">#16161A</color>
+    <color name="surface_variant">#1D1D24</color>
+    <color name="surface_container">#141418</color>
+    <color name="stroke_subtle">#26262C</color>
 
-    <!-- Primary Accent (Crisp White / Vortex Emerald Accent) -->
-    <color name="accent">#FFFFFF</color>
-    <color name="accent_container">#1F1F26</color>
-    <color name="accent_light">#E0E0E0</color>
+    <!-- Primary Accent (Warm Amber-Gold) -->
+    <color name="accent">#F5B82E</color>
+    <color name="on_accent">#141006</color>
+    <color name="accent_container">#2A2210</color>
+    <color name="accent_light">#FFD466</color>
 
-    <!-- Legacy palette tokens mapped to OLED Black so no screen turns navy/grey -->
-    <color name="red_bg">#000000</color>
-    <color name="red_accent">#FFFFFF</color>
-    <color name="red_accent_container">#181820</color>
+    <!-- Palette tokens aligned to PhonoFilm Obsidian + Amber-Gold -->
+    <color name="red_bg">#0C0C0E</color>
+    <color name="red_accent">#F5B82E</color>
+    <color name="red_accent_container">#2A2210</color>
 
-    <color name="green_bg">#000000</color>
-    <color name="green_accent">#FFFFFF</color>
-    <color name="green_accent_container">#181820</color>
+    <color name="green_bg">#0C0C0E</color>
+    <color name="green_accent">#F5B82E</color>
+    <color name="green_accent_container">#2A2210</color>
 
-    <color name="cyan_bg">#000000</color>
-    <color name="cyan_accent">#FFFFFF</color>
-    <color name="cyan_accent_container">#181820</color>
+    <color name="cyan_bg">#0C0C0E</color>
+    <color name="cyan_accent">#F5B82E</color>
+    <color name="cyan_accent_container">#2A2210</color>
 
-    <color name="info">#2196F3</color>
-    <color name="info_container">#101D2E</color>
-    <color name="divider">#1FFFFFFF</color>
+    <color name="info">#F5B82E</color>
+    <color name="info_container">#2A2210</color>
+    <color name="divider">#26262C</color>
     <color name="danger">#FF4D4F</color>
-    <color name="icon_background">#000000</color>
+    <color name="icon_background">#0C0C0E</color>
 </resources>

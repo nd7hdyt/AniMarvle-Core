@@ -2665,3 +2665,28 @@ Following the feature and layout implementations across the app, an audit of int
   - `node --check serverless-worker/worker.js` passed and live worker deployed to `https://animarvle-edge.grandfootball21.workers.dev` with `proxySigningMode: hmac-env-secret`.
   - Live `SM-A546S` (`R5CW9155X1H`) smoke tests verified Details offline Retry/Back recovery, non-anime *Ready Player One* playback with `default_dub = true`, TMDB TV/Movie isolation (`1396` & `550`), and My List save/remove tombstones.
 
+## Decision 56: Full videm.buzz Protocol Reverse Engineering & On-Device Resolver (2026-12-31)
+- **Context:**
+  - Western titles (*Avengers: Doomsday*, *Dune: Part Three*, *Inception*) returned **no streams**: `PlayerViewModel: Animarvle Turbo (HLS) failed: No streams available` because the worker relay had no resolver for `videm.cc`/`videm.buzz`.
+  - videm uses a fully custom playback protocol (obfuscated inline-JS token system) with no public API: embed-page tokens → `a=sources` → signed `a=play` → XOR-decrypted stream URL.
+  - videm returns **403 to Cloudflare Worker datacenter egress IPs**, so resolution could not live in `serverless-worker/worker.js` and had to run on-device from the user's residential IP.
+- **Resolution:**
+  1. *Full Protocol RE'd & PC-Verified Before Any Kotlin:* Used Windows `curl.exe` (config/header files to survive PowerShell 5.1 quoting), PowerShell crypto ports, and manual reading of the saved ~2670-line embed-page JS to derive and verify every step end-to-end from the same IP: browser-header embed fetch → `var Q` + standalone `Kn`/`Kz` parse → `qs` → `GET api.php?a=sources` (17 servers) → signed `GET api.php?a=play` (`q={i}.{Kx(kn|i|ref.takeLast(16))}` base36, `z={enc(Kz)}`) → `{"d":"<b64>"}` → `lkDec` + `lkOpen` (xorshift32 seeded `Kx("$kn|$i|x")`) → `{"url","type":"mp4"|"hls"}`.
+  2. *On-Device Resolver (`AnimarvleStreamSource.kt:resolveVidemDirect`):* dual-domain embed fetch (`videm.cc` → 302 → `videm.buzz`), `parseVidemQ`, `a=sources` with `Referer`/`Origin`/`X-Requested-With`, parallel `mintVidemPlay` in **batches of 4** with one 500 ms retry (`AtomicInteger` counter), relative-URL fix-up (`/_stream?id=…` → `https://videm.buzz/…`, real HLS), 1:1 Kotlin ports of `videmKx`/`videmBase36`/`videmLkDec`/`videmLkOpen`, and `ServerOption` keys shaped `videm:$idx|$quality|$kind|$url`. Wired into **both** `serverList.isEmpty()` sites behind `tmdbId.isNotBlank()`.
+  3. *Companion Helpers Matched to the Test Contract (`AnimarvleStreamSourceTest`):* `parseVidemServerLanguage` (dash/paren extraction + language **code→name map**, non-`$`-anchored dash regex), `isInvalidPlaceholderStreamUrl` (accepts `bcdnxw.hakunaymatata.com`, `/proxy/m3u8`, `videm.buzz/_stream?id=`; rejects `fzmovies*`, `ailok.pe/info/`, non-http), and a videm branch in `buildHeadersForUrl` (`Referer: https://videm.buzz/`).
+  4. *Worker Cleanup:* videm resolver removed from `serverless-worker/worker.js` (rationale comment at ~L2019); Android resolves on-device only.
+- **Errors & Setbacks (full detail in `docs/VIDEM_RESOLVER_REVERSE_ENGINEERING.md` §5):**
+  1. *Device 403 → "No streams available":* `logcat` (`ChromeFingerprint: Strict CDN 403 on videm.cc/videm.buzz`) pinpointed the embed fetch. Reproduced the exact Kotlin header set from PC — also 403 — and isolated the variable: `/`, `videm.cc/`, `api.php` all reachable, only `/embed/...` 403'd. **Root cause: videm began requiring a `Referer` header on `/embed/`** (it did not earlier the same day). Fixed by sending `Referer: <embed URL>` (survives the 302). Also established that the interceptor's 403→edge-proxy retry can never rescue videm — `videm.buzz`/`videm.cc` are absent from `ALLOWED_STREAM_DOMAINS`.
+  2. *`Kn`/`Kz` not inside `Q`:* found as standalone vars right after the `Kx` function; dedicated regex added.
+  3. *Opaque `a=play` response:* reverse-engineered the `lkDec`+`lkOpen` two-stage decrypt and verified it in PowerShell from PC **before** writing Kotlin.
+  4. *Relative decrypted URLs:* `/_stream?id=…` prefixed with `https://videm.buzz` (confirmed HLS: `#EXTM3U`, `application/x-mpegurl`).
+  5. *PowerShell 5.1 tooling traps:* `0xFFFFFFFF` = `-1`, `$var:` needs `${var}`, inline quoted curl `-H` args silently mangled (bogus `000` results) → curl `-K` config files; no `grep`/`head`/`&&`; `curl.exe` lacks `--http2`.
+  6. *Kotlin compile errors:* `Regex"""…"""` missing parentheses; leftover unused `options`/`TimeUnit`/`coroutineScope` — removed.
+  7. *Self-inflicted rate limiting:* hours of bulk RE traffic escalated `403 → connection reset` on this public IP (plain Apache 403, no challenge) — mitigated with 4-at-a-time mint batching, one retry, and cool-down waits; documented as an operational gotcha if the device shares the IP.
+  8. *Unbounded parallelism:* first draft minted all 17 plays at once → chunked into batches of 4.
+- **Verification:**
+  - PC end-to-end: Inception page → 17 sources → signed play → decrypt → real `.mkv` (307 → byte-range OK); TV path `/embed/tv/1396/1/1` → `type=tv, s=1, e=1`; `_stream` → HLS 200.
+  - `.\gradlew.bat :app:testDebugUnitTest --tests "*AnimarvleStreamSourceTest*"`: **all pass** (incl. `parseVidemServerLanguage`, `isInvalidPlaceholderStreamUrl`, `buildHeadersForUrl`).
+  - `.\gradlew.bat :app:assembleDebug`: BUILD SUCCESSFUL; installed to `R5CW9155X1H` and launched.
+  - Device playback smoke test (Inception → Avengers: Doomsday → Dune: Part Three → a TV show) **pending**; allow 5–10 min cooldown if the shared IP was rate-limited during RE.
+

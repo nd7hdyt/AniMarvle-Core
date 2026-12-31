@@ -28,7 +28,7 @@ class VortexMorphLoadingView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = Color.parseColor("#F5B82E")
         style = Paint.Style.FILL
     }
 
@@ -39,7 +39,7 @@ class VortexMorphLoadingView @JvmOverloads constructor(
             invalidate()
         }
 
-    var indicatorColor: Int = Color.WHITE
+    var indicatorColor: Int = Color.parseColor("#F5B82E")
         set(value) {
             field = value
             paint.color = value
@@ -70,7 +70,7 @@ class VortexMorphLoadingView @JvmOverloads constructor(
                         indicatorSizeDp = sizePx / resources.displayMetrics.density
                     }
                 }
-                indicatorColor = a.getColor(R.styleable.VortexMorphLoadingView_indicatorColor, Color.WHITE)
+                indicatorColor = a.getColor(R.styleable.VortexMorphLoadingView_indicatorColor, Color.parseColor("#F5B82E"))
             } finally {
                 a.recycle()
             }

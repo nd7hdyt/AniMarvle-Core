@@ -268,16 +268,18 @@ class HomeFeedAdapter(
                 pillOption1.text = row.pillOptions[0]
                 pillOption2.text = row.pillOptions[1]
 
+                val activeColor = com.animarvle.app.ui.theme.AppTheme.accent(pillOption1.context)
+                val inactiveColor = android.graphics.Color.parseColor("#9898A6")
                 if (row.activePillIndex == 0) {
                     pillOption1.setBackgroundResource(R.drawable.bg_rail_pill_active)
-                    pillOption1.setTextColor(android.graphics.Color.WHITE)
+                    pillOption1.setTextColor(activeColor)
                     pillOption2.setBackgroundResource(R.drawable.bg_rail_pill_inactive)
-                    pillOption2.setTextColor(android.graphics.Color.parseColor("#99FFFFFF"))
+                    pillOption2.setTextColor(inactiveColor)
                 } else {
                     pillOption2.setBackgroundResource(R.drawable.bg_rail_pill_active)
-                    pillOption2.setTextColor(android.graphics.Color.WHITE)
+                    pillOption2.setTextColor(activeColor)
                     pillOption1.setBackgroundResource(R.drawable.bg_rail_pill_inactive)
-                    pillOption1.setTextColor(android.graphics.Color.parseColor("#99FFFFFF"))
+                    pillOption1.setTextColor(inactiveColor)
                 }
 
                 pillOption1.setOnClickListener {

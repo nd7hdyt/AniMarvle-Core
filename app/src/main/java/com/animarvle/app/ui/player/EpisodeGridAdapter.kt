@@ -84,7 +84,7 @@ class EpisodeGridAdapter(
                 if (isSelected) R.drawable.bg_ep_tile_selected else R.drawable.bg_ep_tile
             )
             binding.epLabel.setTextColor(
-                if (isSelected) Color.BLACK else Color.parseColor("#E0E0E0")
+                if (isSelected) Color.parseColor("#141006") else Color.parseColor("#E0E0E8")
             )
             binding.epLabel.setOnClickListener { onPick(epNum) }
         }
@@ -116,10 +116,14 @@ class EpisodeGridAdapter(
                 binding.epTitleText.isVisible = false
             }
 
-            // Active card border: 2dp solid white #FFFFFF, inactive 0dp / transparent
+            // Active card border: 2dp solid accent, inactive 0dp / transparent
             val strokeDp = if (isSelected) dp(2) else 0
             binding.cardRoot.strokeWidth = strokeDp
-            binding.cardRoot.strokeColor = if (isSelected) Color.WHITE else Color.TRANSPARENT
+            binding.cardRoot.strokeColor = if (isSelected) {
+                com.animarvle.app.ui.theme.AppTheme.accent(binding.cardRoot.context)
+            } else {
+                Color.TRANSPARENT
+            }
 
             // Thumbnail loading: use episode screenshot if available, otherwise show poster
             val thumbUrl = ep.thumbnail?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }

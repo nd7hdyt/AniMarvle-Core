@@ -679,4 +679,79 @@ class PlayerViewModelRecoveryTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun onPlaybackFailedAdvancesPastSilentlySubstitutedHosterInsteadOfRetryingSameBrokenServer() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val source = FakeSource(
+            id = 9009L,
+            name = "HexaWatch",
+            supportedTypes = setOf(MediaType.MOVIE),
+            capabilities = SourceCapabilities(
+                sub = true,
+                dub = false,
+                multiServer = true,
+                qualities = false,
+                skipTimes = false,
+                downloadable = false,
+            ),
+            catalog = listOf(
+                SourceMedia(
+                    url = "${FakeSource.BASE}/media/dune-3",
+                    title = "Dune: Part Three",
+                    year = 2026,
+                    episodeCount = 1,
+                    poster = null,
+                    type = MediaType.MOVIE,
+                ),
+            ),
+        ).apply {
+            audioKeys = setOf(Audio.SUB)
+            // mirror-a fails resolution so StreamResolver falls back silently to mirror-b;
+            // when ExoPlayer reports mid-playback failure on mirror-b, PlayerViewModel must
+            // advance to mirror-c instead of retrying mirror-b.
+            failingServers["${FakeSource.BASE}/media/dune-3/ep-1"] = setOf("mirror-a")
+        }
+
+        val vm = PlayerViewModel(
+            sources = listOf(source),
+            matcher = SourceMatcher(),
+            resolver = StreamResolver(timeoutMs = 2_000L),
+            metaQuery = MetaQuery(
+                metaId = "tmdb:1170608",
+                type = MediaType.MOVIE,
+                titles = Titles(english = "Dune: Part Three"),
+                year = 2026,
+                episodeCount = 1,
+            ),
+            initialSource = source,
+            mediaTitle = "Dune: Part Three",
+            initialAudio = Audio.SUB,
+            isMovieParam = true,
+            initialPositionMs = 0L,
+            externalScope = scope,
+            mainDispatcher = Dispatchers.Unconfined,
+        )
+
+        try {
+            val firstReady = withTimeout(5_000L) {
+                while (vm.state.value.phase != PlayerPhase.READY) {
+                    delay(20L)
+                }
+                vm.state.value
+            }
+            assertEquals("hoster:9009:mirror-b", firstReady.selectedServer)
+
+            vm.onPlaybackFailed(positionMs = 0L)
+            val recovered = withTimeout(5_000L) {
+                while (vm.state.value.phase != PlayerPhase.READY || vm.state.value.selectedServer == "hoster:9009:mirror-b") {
+                    delay(20L)
+                }
+                vm.state.value
+            }
+            assertEquals("hoster:9009:mirror-c", recovered.selectedServer)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

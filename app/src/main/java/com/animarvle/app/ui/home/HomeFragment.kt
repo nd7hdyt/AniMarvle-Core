@@ -271,14 +271,14 @@ class HomeFragment : Fragment() {
 
         if (isAnimeSelected) {
             binding.toggleAnime.setBackgroundResource(R.drawable.bg_capsule_active)
-            binding.toggleAnime.setTextColor(Color.parseColor("#000000"))
+            binding.toggleAnime.setTextColor(Color.parseColor("#141006"))
             binding.toggleMovie.setBackgroundResource(android.R.color.transparent)
-            binding.toggleMovie.setTextColor(Color.parseColor("#FFFFFF"))
+            binding.toggleMovie.setTextColor(Color.parseColor("#F8F8FA"))
         } else {
             binding.toggleMovie.setBackgroundResource(R.drawable.bg_capsule_active)
-            binding.toggleMovie.setTextColor(Color.parseColor("#000000"))
+            binding.toggleMovie.setTextColor(Color.parseColor("#141006"))
             binding.toggleAnime.setBackgroundResource(android.R.color.transparent)
-            binding.toggleAnime.setTextColor(Color.parseColor("#FFFFFF"))
+            binding.toggleAnime.setTextColor(Color.parseColor("#F8F8FA"))
         }
     }
 
